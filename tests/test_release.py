@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import pytest
@@ -43,11 +44,13 @@ def test_source_for_github_is_reproducible_and_excludes_local_state(tmp_path):
             "workbench/package-lock.json",
             f"migrations/{resources.SCHEMA_HEAD}",
         } <= set(bundle.namelist())
+        images = {"suliu.svg", "data-flow.svg", "data-flow-portrait.svg"}
         for name in ("README.md", "README.en.md"):
-            images = re.findall(
-                r'docs/assets/[\w-]+\.svg', bundle.read(name).decode("utf-8")
-            )
-            assert images and set(images) <= set(bundle.namelist())
+            readme = bundle.read(name).decode("utf-8")
+            assert set(re.findall(r"docs/assets/([\w-]+\.svg)", readme)) == images
+        for image in images:
+            svg = ElementTree.fromstring(bundle.read(f"docs/assets/{image}"))
+            assert svg.tag == "{http://www.w3.org/2000/svg}svg"
         assert "release.json" not in bundle.namelist()
         assert not any(
             path.startswith(
