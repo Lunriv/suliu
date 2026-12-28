@@ -1,4 +1,4 @@
-"""U07 联查原提交与交接，不访问成员正文，不按现行模型重算。"""
+"""从交付记录回查当时的来源和依赖，无需读取正文或按现行模型重算。"""
 
 from dataclasses import replace
 from uuid import UUID

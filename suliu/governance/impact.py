@@ -1,4 +1,4 @@
-"""M06 使用原查询依据解释影响，输入不含正文或筛选参数。"""
+"""从原查询的依赖记录推导影响范围，无需数据正文或筛选参数值。"""
 
 from collections import Counter
 from typing import Literal, Self

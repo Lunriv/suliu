@@ -1,4 +1,4 @@
-"""U06 在同一事务内核准固定切面和供应前态。发布不写采用或交付。"""
+"""在同一事务中核实待发布的内容与原供应选择。发布不改变数据集采用，也不产生交付。"""
 
 from dataclasses import dataclass, replace
 from uuid import UUID

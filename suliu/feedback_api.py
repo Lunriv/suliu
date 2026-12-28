@@ -1,4 +1,4 @@
-"""U08 登记已接收材料，分别查证交付反馈和来源修订。"""
+"""登记已接收的材料，分别查证交付反馈与来源更正。"""
 
 from datetime import datetime
 from typing import Annotated, Literal

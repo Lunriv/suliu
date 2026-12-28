@@ -1,4 +1,4 @@
-"""M06 只核定具体责任项。未决由原禁令下的实物位置和实际发放反查。"""
+"""根据禁令涉及的副本和交付记录核对各方的处置责任。"""
 
 from datetime import datetime
 from typing import Literal, Self

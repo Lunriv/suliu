@@ -1,4 +1,4 @@
-"""U03、U04、U06 计算用例。输入绑定、求值与实际交接分阶段组织。"""
+"""协调计算输入的绑定、求值、结果留存和交付。"""
 
 from dataclasses import dataclass, field, replace
 from uuid import uuid4

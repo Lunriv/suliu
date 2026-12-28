@@ -1,4 +1,4 @@
-"""U01 用例。在同一事务核对有权依据、登记身份、冻结修订。"""
+"""验证登记权限并保存定义及不可变的修订记录，两步共用一个事务。"""
 
 from dataclasses import asdict, replace
 from typing import Literal

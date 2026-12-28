@@ -56,6 +56,7 @@ def read_visible_field(client, description):
 | `query` | 普通切面复制 `inputs`，投影从 `fields.project` 选取。正式供应从 `ports` 取输入和可用路径，每项投影指定角色、序号和输出键。结果领取则取固定的 `resultRef` |
 | `search` | 绑定 `query`，使用 `constraints.kind`。按 `methods` 与 `required[method]` 选择全文、向量或混合检索，限定到 `textPaths` 和 `vectorSpaces`。后续页按返回的 `nextAfter` 和构建依据请求 |
 | `analyze` | 复制 `inputs`，从 `constraints.parameters[method]` 中选取该方法的度量与分组路径。固定结果沿原产出分析 |
+| `profile` | 用 `profileData` 查看统计摘要。按 `constraints.paths` 选择可见字段，用 `reference` 指定同一来源或数据集的对照输入。详见[从变化生成待核问题](intelligence.md#从变化生成待核问题) |
 | `explore` | 同时需要分析和探索许可。`paths` 标示可探索字段，`explicitPaths` 中的长度测量需显式选择。额度单位见 `budgetUnits` |
 | `evaluate` 和 `call` | 前者传即席 `definition`，后者传已获准的 `revision`。复制到 `evaluation.inputs`，与定义的 `source.role` 和 `source.ordinal` 对齐。可调用 `evaluate`，或将 `kind` 设为 `constraints.queryKind` 经 `query` 取内联输出 |
 
@@ -64,6 +65,29 @@ def read_visible_field(client, description):
 `client.call(operation_id, path={...}, params={...}, body={...})` 的 `path` 只填路径参数。GET 使用 `params`，POST 使用 `body`。`inspectWork` 查询任务进度，`readResult` 读取结果说明，`query` 领取获准内容。`verifyDelivery` 使用 `path={"id": delivery_ref}` 核对交付。`downloadFile` 按[文件交换](contracts.md#文件交换)提交原查询和分卷参数。上传原件使用该节的 multipart 接口。
 
 平台拒绝或传输失败会抛出 `SuliuError`，可读取 `status`、`reason` 与 `request_ref`。客户端按响应头 `X-Volume-SHA256` 核对分卷原始字节。收到交付头后传输中断或校验失败时，可用错误中的 `delivery_ref` 查证。客户端不会代替调用者自动重送写请求。
+
+## 搜索目录与字段
+
+先核对根能力是否提供 `searchCatalog` 和 `listCatalogFields`。只想了解结构时无需读取样本。可以将目录条目的 `description` 传给能力发现，实际读取仍由目标、用途和本次输入决定。
+
+```python
+from suliu import Client
+
+client = Client.from_env()
+for hit in client.search_catalog(fieldType="decimal", limit=20):
+    options = {k: v for k, v in hit["description"].items() if k != "operationId"}
+    if hit["fieldsAvailable"]:
+        if options.get("supply"):
+            options.update(port=hit["port"], selection=hit["selection"])
+        for column in client.list_fields(**options, fieldType="decimal", limit=10):
+            print(column["path"], column["field"]["value"])
+```
+
+两个方法都返回逐页迭代器。使用 HTTP 或 MCP 时，按同一条件传回 `nextCursor` 至空值。响应可能受字节上限影响，不应按条数判断结束。范围、可见结果或所选版本改变会使续页失效，收到 `cursor_expired` 后重新搜索。
+
+关键词 `q` 在公开字段名、标签和含义中匹配，优先展示完全一致的结果。用 `path` 数组精确指定路径，HTTP 将路径的每一段按顺序写成重复的查询参数。类型、单位、维度和已确认的映射可用 `fieldType`、`unit`、`dimension`、`mapping` 组合筛选。映射声明只解释关系，组合使用须另行核准。
+
+已知引用时可直接查询获准说明的字段。正式供应指定公开端口，数据集分区带上 `scopeKey`。尚未登记为正式目标的外部结构仅由接入维护者管理，普通目录和 MCP 不提供该入口。
 
 ## 接入 MCP 客户端
 
@@ -88,14 +112,16 @@ def read_visible_field(client, description):
 
 | 目的 | 工具 |
 |---|---|
-| 发现目标、模型和条件 | `get_capabilities`、`list_catalog_entries`、`get_model_revision` |
+| 发现目标、模型和条件 | `get_capabilities`、`list_catalog_entries`、`search_catalog`、`list_fields`、`get_model_revision` |
 | 查询、正式供应、检索 | `query_data`、`query_published_data`、`search_data` |
-| 分析、有限探索和读取发现 | `analyze_data`、`explore_data`、`get_finding` |
+| 分析、画像、有限探索和查证发现 | `analyze_data`、`profile_data`、`explore_data`、`get_finding`、`get_finding_value` |
 | 任务进度、结果说明和领取 | `get_task`、`describe_result`、`fetch_result` |
-| 交付依据和血缘 | `verify_delivery`、`trace_lineage` |
+| 交付依据和血缘 | `verify_delivery`、`trace_lineage`、[`export_lineage`](contracts.md#单向导出-openlineage) |
 | 反馈材料登记 | `submit_feedback`，默认关闭 |
 
 工具清单按当前权限筛选。先查具体目标的 `operations`，将对应 `inputs` 和字段约束带到工具参数中。检索和结果领取的 `kind` 由适配器固定。已撤销的许可即使留在旧清单中也无法通过平台核权。工具不接受自选服务地址、任意 SQL、授权签发、采纳、发布或撤回操作。
+
+`export_lineage` 默认按平台交付输出。原接收方已[登记目的对象及版本](contracts.md#对应到外部目的对象)且当前有权核查时，可传 `output="destination"`。登记由获授权的应用或工作台完成，通用 MCP 工具只提供查证和导出。
 
 查询和领取会产生真实交付记录，分析和探索可能登记证据、消耗预算。反馈登记须由宿主在启动参数末尾加 `--feedback`，并具备 `submit_feedback` 和相应材料读取资格。先通过来源入口受理，再传提交 `id` 和 `items` 中的位置与路径。核准和后续使用仍各自受控。
 

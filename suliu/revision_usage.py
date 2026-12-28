@@ -1,4 +1,4 @@
-"""U01 反查已签修订的真实使用。沿固定外键联查，不访问成员、条件取值或结果正文。"""
+"""沿外键回查已签发修订的实际使用，无需读取成员、条件取值或结果正文。"""
 
 from dataclasses import replace
 from datetime import datetime

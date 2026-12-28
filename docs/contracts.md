@@ -168,6 +168,8 @@
 |---|---|
 | GET /capabilities | 用 operations 中的 bindings.operationId 在 `/openapi.json` 定位调用方式。根说明列当前身份和用途下的候选动作，最终可用性还需核对目标和组合 |
 | GET /catalog | 在 list 权限内按 kind、limit 列举。将 nextCursor 原样作为下次 cursor，空值表示结束。许可变化导致游标失效时从头列举。已知目标可直接使用 |
+| GET /catalog/search | 按获准说明筛选目标。可选 supply 区分直接读取与当前正式供应。可分别列出已采用的分区。结构不统一时不返回整版。每项包含定位、命中依据和说明入口 |
+| GET /catalog/fields | 用确定目标查看公开字段。供应的 selection 和端口、数据集的 scopeKey 与内容版的 dataset 按目录定位传入。返回可见字段、容器层次、粒度、排序和完整可见的候选键。对声明的关系同时核对映射及两端模型的查看资格 |
 | GET /capabilities?target=… | target 取目录项的 target.ref。可指定 revision 和 operation。读取公开 descriptor、实际字段用途、条件和限额 |
 | 按目标发现处理操作 | 从 [操作说明](connections.md#按目标构造请求) 取得可执行的检索、分析、探索和计算输入。即席定义看 evaluate，获准修订看 call |
 | GET /revisions/{rev} | 携带 target 时只返回该切面获准说明的部分。省略 target 需独立的 describe_revision 权限，返回完整定义、definitionRef、number、issued 与 historical |
@@ -179,6 +181,51 @@
 **查证。** 同步接收端取身份核验方提供的 `Identity.recipient`，未单列时取执行者。迁移 `0004_delivery.sql` 新增三张表。发送前，`service.handoff` 按披露决定保存查询和输出依据，`service.delivery_input` 可按提交反查角色、范围、解释、真实依赖和读取决定。条件参数由原许可版本和条件序号还原，不复制结果正文。事务提交后才发送。
 
 完整正文交给 ASGI 发送边界后才写 `service.delivery` 并报告 L0，包含合法空集。L0 不证明接收或采用。未开始、仅发头、正文中断分别报告 not_started、headers_only、body_unknown。确认未落库时为 unconfirmed。缺证时 providedMembers 为 null，authorizedMembers 仅表示获准范围。不要按响应状态、字节数或授权数量补推实发。
+
+## 单向导出 OpenLineage
+
+`exportLineage` 使用 `POST /api/v1/lineage-exports`。它从已确认的交接记录生成两个标准事件，不重跑查询、不读取成员正文，也不调用外部服务。部署方可以把返回的 `events` 依次交给已有的 OpenLineage 接收器。供平台核查的 `correspondence` 留在本地。此操作不会新建一笔数据交付，也不导入外部血缘。
+
+```python
+from suliu import Client
+
+client = Client.from_env()
+lineage = client.call("exportLineage", body={"deliveryRef": delivery_ref})
+start, complete = lineage["events"]
+```
+
+HTTP 调用在请求体中同时提供 `domain`、`purpose`、`scope: ["batch"]` 和 `deliveryRef`。客户端自动带入前三项。当前域和用途须同时授予 `trace` 与 `export_lineage`，原接收方以交付时的身份、用途和执行上下文调用，仍须具备该交付的 `verify_delivery` 资格。导出会核对原投影、表达式、条件、筛选前的位置范围和本次字段说明、披露权限。受管输入按交付当时的选择和内容核对，逐一复核处理者对实际来源的许可。已有回执或域级追溯权都不能单独授权导出。
+
+### 事件与依据
+
+| 返回项 | 对应依据 |
+|---|---|
+| `events[0]` | `START` 使用原交接实际进入发送边界的时间 |
+| `events[1]` | `COMPLETE` 使用平台确认实际发送完成的时间。只证明本平台的发送边界，不推断外部签收 |
+| `run.runId` | 复用唯一的 `deliveryRef`。重复导出仍对应同一次实际运行 |
+| `inputs`、`outputs` | 输入使用核准的外部对象身份、提交引用或受管内容引用。默认输出为本次交付。明确请求已登记的去向时，输出使用该目的对象和外部字段 |
+| `correspondence` | 按 `kind` 区分输入与交付，用 `ref` 查内部依据。字段对应列出事件名 `field` 和内部路径 `path`。输入有外部对应时附结构观察、来源和绑定版本。目的对应另列 `observationRef` 和 `datasetVersion` |
+| `coverage` | 描述本次可导出的字段关系。若只能公开部分依赖，返回 `partial`。查询实际成员覆盖和截断仍以交付回执为准 |
+
+域内命名空间使用 `suliu://` 加逐段转义的组织和域。来源的外部对应由实际绑定版上的结构观察及明确字段映射决定，调用者还须有 `manage_source_metadata` 和相应模型的 `describe_revision`。外部命名空间在域内命名空间后追加 `/external/`、观察的命名空间、对象类型与身份种类。存在稳定原生标识时用 `native` 并以该标识为名称，否则用 `key` 和当时的对象键。无权查看来源观察、映射不唯一或仅有同名字段时，保留获准的内部标识。观察声明只说明对应依据，单独登记观察不会生成数据依赖。
+
+字段名是路径段数组的紧凑 JSON 文本。使用 JSON 解析即可区分含分隔符的单段键和嵌套路径，不按点号拆分。`COMPLETE.outputs[].facets.columnLineage.fields` 按输出叶记录直接输入。投影使用 `DIRECT / IDENTITY`，表达式使用 `DIRECT / TRANSFORMATION`。影响行集的列放在 `columnLineage.dataset` 中，筛选使用 `INDIRECT / FILTER`。按整组投影相等性去重时，参与分组的列额外记录 `INDIRECT / GROUP_BY`。不导出条件值、内部限制原文、接收人或授权凭据。
+
+首版涵盖已确认的单切面直接读取与普通受管内容查询，包括所有卷均已确认的文件。未完成的交付返回 `409 delivery_unconfirmed`。多端正式供应、具名计算、加工结果或无法按证据还原的字段关系返回 `409 lineage_not_proven`。权限或真实依赖失效时拒绝披露。平台原有 `trace` 仍用于解释这些交接，端口名不会替代底层字段。
+
+### 对应到外部目的对象
+
+原接收方可以为一次已确认的交付指定去向。先用 `getSchemaObservation` 核对同域内的目的结构观察，再从本次输出逐叶明确对应。送达、签收、实际使用和效果仍各自取证。登记不执行外部写入，也不改变交付证据等级。
+
+1. 请求 `POST /api/v1/delivery-destinations`（`bindDeliveryDestination`）。同时具备 `bind_delivery_destination`、`manage_source_metadata`、`trace`，并可核查本次交付和原披露范围。请求体使用原身份上下文，带上 `deliveryRef`、`observationRef`、`datasetVersion` 和 `fieldMappings`。外部版本由有权接收方明确提供，结构观察编号和来源绑定版本不能代填。
+2. 每个对应项的 `path` 是本次实际输出叶路径，见默认导出中 `kind="delivery"` 的 `fields[].path`。`externalPath` 是目的观察中的 `fields[].path`。两者均为路径段数组。覆盖全部实际输出且各自唯一，只使用已观察到的外部字段。对应只表达指定关系，不推定类型兼容或授权外部处理。
+3. 成功返回 `201`、交付编号、观察编号和外部版本。一笔交付只记一个确定去向。重复登记返回 `409 destination_already_bound`。对应遗漏、重用字段或指向未观察的字段返回 `422 invalid_destination_mapping`。后续交付可引用不同的结构和版本，旧交付保持原定位。
+4. 需要按去向导出时，在 `exportLineage` 请求体中写明 `output="destination"`。除原有导出权限外，仍须有 `manage_source_metadata`。缺少关联返回 `409 destination_not_bound`。当前无权时拒绝请求。输出的 `facets.version.datasetVersion` 采用 [DatasetVersionDatasetFacet 1.0.0](https://openlineage.io/spec/facets/1-0-0/DatasetVersionDatasetFacet.json)，表示接收方指定的外部版本。
+
+省略 `output` 或使用 `output="delivery"` 时保留平台交付视图。两个视图的运行标识和时间相同。向同一外部系统报送时选择一个视图，避免把两种表达计为两次运行。接收端仍须独立核验外部是否实际保存了该版本。
+
+事件按 [RunEvent 2.0.2](https://openlineage.io/spec/2-0-2/OpenLineage.json) 与 [ColumnLineageDatasetFacet 1.2.0](https://openlineage.io/spec/facets/1-2-0/ColumnLineageDatasetFacet.json) 编码。[运行周期](https://openlineage.io/docs/spec/run-cycle/) 和[字段血缘语义](https://openlineage.io/docs/spec/facets/dataset-facets/column_lineage_facet/) 说明了事件顺序与直接、间接依赖的区别。
+
 
 ## 血缘、影响分析与撤回
 

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -21,6 +22,8 @@ def test_source_for_github_is_reproducible_and_excludes_local_state(tmp_path):
     with ZipFile(archive) as bundle:
         assert {
             "README.md",
+            "README.en.md",
+            "docs/architecture.md",
             "LICENSE",
             "CONTRIBUTING.md",
             "CHANGELOG.md",
@@ -40,6 +43,11 @@ def test_source_for_github_is_reproducible_and_excludes_local_state(tmp_path):
             "workbench/package-lock.json",
             f"migrations/{resources.SCHEMA_HEAD}",
         } <= set(bundle.namelist())
+        for name in ("README.md", "README.en.md"):
+            images = re.findall(
+                r'docs/assets/[\w-]+\.svg', bundle.read(name).decode("utf-8")
+            )
+            assert images and set(images) <= set(bundle.namelist())
         assert "release.json" not in bundle.namelist()
         assert not any(
             path.startswith(
@@ -63,6 +71,7 @@ def test_source_for_github_is_reproducible_and_excludes_local_state(tmp_path):
         "debug.log",
         "install.py",
         "tests/answers.json",
+        "docs/assets/draft.svg",
         ".venv/host.py",
         "workbench/dist/index.html",
         "workbench/node_modules/a.js",

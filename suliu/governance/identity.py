@@ -1,4 +1,4 @@
-"""M06 只维护指定来源修订对的结论。按有效时间取交集，获知顺序由追加的决定确定。"""
+"""记录一对来源修订的身份判断。有效期取交集，获知顺序由历次决定确定。"""
 
 from datetime import datetime
 from typing import Literal, Self

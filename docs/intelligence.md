@@ -4,9 +4,9 @@
 
 ## 先固定可读范围
 
-用 `GET /capabilities` [按目标发现](connections.md#按目标构造请求) `search`、`analyze` 或 `explore`。复制该操作的单元素 `inputs` 数组，按对应的 `constraints` 选取方法和参数。直接读取时 `role` 为 `source` 或 `dataset`，`ordinal` 固定为 0，`revision` 可指定解释版本。`target.kind` 支持 `source_slice`、`dataset` 和 `content`。固定内容还需要其所属的 `dataset`。`reference` 和 `confirmation` 分别是单个输入对象，不再套数组。
+用 `GET /capabilities` [按目标发现](connections.md#按目标构造请求) `search`、`analyze`、`profile` 或 `explore`。复制该操作的单元素 `inputs` 数组，按对应的 `constraints` 选取方法和参数。直接读取时 `role` 为 `source` 或 `dataset`，`ordinal` 固定为 0，`revision` 可指定解释版本。`target.kind` 支持 `source_slice`、`dataset` 和 `content`。固定内容还需要其所属的 `dataset`。`reference` 和 `confirmation` 分别是单个输入对象，不再套数组。
 
-若要测量已留存的计算结果，先核对能力中的结果编号和可读字段，再把 `POST /analyses` 的输入设为下面的形态。
+若要测量已留存的计算结果或生成画像，先核对能力中的结果编号和可读字段。`POST /analyses` 和 `POST /profiles` 都接受以下输入。
 
 ```python
 inputs = [
@@ -25,7 +25,8 @@ inputs = [
 | 登记向量空间 | `register_search_space` |
 | 检索 | `search` |
 | 测量、重新判断、查看发现 | `analyze` |
-| 发起探索 | `explore` 和 `analyze` |
+| 生成或复用画像、发起探索 | `explore` 和 `analyze` |
+| 核查发现价值 | `analyze`，核查实发另须原交付查证权，核查外部材料另须 `review_feedback` 和相应材料读取资格 |
 | 签发或修订发现 | `adopt_finding` 和 `analyze` |
 | 撤销发现 | `adopt_finding` |
 
@@ -85,9 +86,24 @@ hits = post("/queries", request)
 4. `POST /findings` 带上下文、`basis`、可选的 `validUntil` 和 `claims`。每项包含 `claimRef`、`assessmentRef`、布尔值 `required`。至少一项必要主张。`GET /findings/{findingRef}/revisions/{revision}` 重核已采纳的判断及其原始依据。`pending` 仍缺证据，`active` 为当版支持，`historical` 仅供查阅。`review_required`、`expired` 和 `withdrawn` 会停止提供相应判断。
 5. 新的支持证据不会自动改写发现。`POST /findings/{findingRef}/revisions` 明确传入整数 `previous` 和新的采纳组合。必要主张集合改变时另建发现。撤销提交 `decision` 为 `withdraw`、`previous`、`basis` 和上下文。
 
-**怎样判断材料是否已见。** 直接查询、受管内容和加工历史按已记录的提交及实际依赖核对。对有单列键的直连来源，检索首次构建、分析和探索还按同一来源、同一模型修订登记实际读取的投影。检索按获准读取的范围判断，包含当前页没有返回的候选，不为去重补读隐藏字段。
+**怎样判断材料是否已见。** 直接查询、受管内容和加工历史按已记录的提交及实际依赖核对。对有单列键的直连来源，检索首次构建、画像、分析和探索还按同一来源、同一模型修订登记实际读取的投影。检索按获准读取的范围判断，包含当前页没有返回的候选，不为去重补读隐藏字段。
 
 投影单列键时，已有键重叠即不能新增独立确认。未投影该键时，按原路径记录带量纲和单位的数值整列摘要，忽略行序但保留重复次数。整列重排仍能识别。仅有普通查询的历史、登记前的旧构建、拆分后的列或换来源重提，都不能依靠这项机制穷尽副本。独立性只覆盖已声明的单位与已知记录，不证明总体随机性或数据真实。
+
+## 跟踪发现的使用和效果
+
+调用 `GET /findings/{id}/revisions/{rev}/value`（`inspectFindingValue`）查看指定修订的 `adopted` 和 `status`。前者说明是否作出采纳决定，后者说明今天该修订的适用状态。已采纳仍可能待证、过期或被撤销。核查会重核证据输入的当前权限，不重发判断。
+
+如需追踪一次实际使用，附上查看这份发现时返回的 `deliveryRef`。平台核对原收件方、用途、修订和实际提供的必要判断。其他修订、主张测量或只用一条判断进行计算的交付不能代替这次交付。每次重发单独查看。
+
+| 字段 | `verified` 所需的依据 |
+|---|---|
+| `delivered` | 平台完成响应，提供全部必要判断 |
+| `received` | 可核实的外部签收材料覆盖这次交付 |
+| `used` | 可核实的外部使用材料覆盖这次交付 |
+| `outcome` | 对应使用记录和观测范围的效果材料已核实 |
+
+未指定交付、材料未齐或当前无法核实的项保持 `unknown`。外部凭据沿用[反馈核实流程](operations.md)，只在原交付内按实证覆盖判断。负面结果也可能有已核实的效果材料。平台不从这些标记推断收益方向或因果关系。
 
 ## 把已采纳判断用于计算
 
@@ -120,6 +136,19 @@ answer = post("/evaluations", {**context, "evaluation": request})
 支持 `POST /evaluations` 或 `POST /queries` 的 `kind=calculation`。只接受当前域、单输入、单输出、即席定义、`snapshot` 和 `inline`。可以投影、做表达式和单源聚合。不能关联其他材料、调用具名规则、转存、采用或作为异步任务提交。可在请求外层附现有 `feedback` 契约。回传的 `versions` 仅含这次结果的交付编号。
 
 交付结果里的 `evidence.nature` 为 `assessment`，`newObservation` 为假。使用和重领都要核对原观察和最低必要主张。缩小可见范围时不能用剩余记录代替原切面。失效结果、被替代发现、新反证或撤销均阻止继续使用。回传材料的已登记位置与字段若被用作再次核验，不能单凭新编号计作独立观察。
+
+## 从变化生成待核问题
+
+`POST /profiles`（`profileData`）使用目标能力 `profile` 的 `inputs`。省略 `reference` 时生成单份画像。比较时给出同一来源或数据集、同一模型修订的对照输入。为已保留的结果画像时只提供当前端，不重跑生产计算。未物化且行数尚未确定的虚拟输入返回 `materialized_slice_required`，可先在计算端取得固定结果。
+
+1. 查[数据集变化](operations.md#变化维护预览与历史补算)时，选择同一分区的两次采用。将每端的 `adoptedAt` 作为 `knownAt`、`selection` 放进 `selections`，同时固定模型修订。这样可以重新核对历史差异，不会把新采用代入原问题。
+2. 只在两端共同允许的 `constraints.paths` 中选择 `paths`。路径为键数组。对照两端的 `members`、`coverage`、`truncated` 和各列的 `present`、`missing`、`nulls`。三类计数分别表示非空、缺键和显式空值，合计为此次实际观察成员数。基数 `distinct` 按非空值计算。
+3. `questions` 按覆盖、缺失比例、取值范围、分布和规模变化排序。`minimumSupport` 默认 2，分布和取值范围要求两端都达到最低非空数。`maxCandidates` 默认 3。限制返回数量或改变支持门槛无需重读已经生成的同口径画像。
+4. 选定一个问题再请求 `explore`，将 `current.input` 放进单元素 `inputs`，`reference.input` 作为 `reference`，用 `paths: [question.path]` 指定字段。需要独立验证时，另行提供满足探索契约、此前未参与画像或筛选的 `confirmation`。平台不会把问题本身、画像或既有结论计为独立证据。
+
+标识和没有计量语义的数字只统计存在情况及基数。对带单位和量纲的度量，`mean` 供显示，`meanFraction` 保存精确分子分母。时间按同一时基比较，枚举和布尔值按类别比较。文本和可支持的数组只在明确选取时统计长度，分别按字符数和元素数计，画像不返回原文。不同权限范围或观察总体出现的变化需要核实可比性。
+
+每个画像保留 `profileRef` 和原始计量的 `workRef`。复用要求授权上下文、实际输入范围、投影和方法版本一致，仍要检查当前权利与来源限制。重新发放会产生新的 `deliveryRef`。本次 `cost` 和 `workRefs` 只统计新增工作。若只完成一端就遇到额度不足，`deferred` 不交付片面比较，已计量的画像可在补足额度后复用。
 
 ## 主动探索与预算
 

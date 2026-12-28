@@ -1,4 +1,4 @@
-"""M01 仅解释显式指定的映射版。身份确认、组合权和实际求值由各自用例核定。"""
+"""解释指定版本的语义映射。实体身份、组合许可和实际计算分别处理。"""
 
 from typing import Literal
 from uuid import UUID
@@ -156,7 +156,7 @@ def _compare_field(writer, reader, op, link, reverse, source, target_end):
                     missing.append("missing_policy")
                 if field.nullable and not end.nulls:
                     missing.append("null_policy")
-        # 粒度另按两端关系核定。字段值域、空缺、尺度、字典和可加性沿用 03.1。
+        # 粒度按两端关系单独核定。其余属性沿用模型兼容性比较。
         for diff in compare_contract(
             left, right, (Operation(action=op.action, path=("value",)),)
         ):

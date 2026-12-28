@@ -251,7 +251,7 @@ class MappingEnd(Spec):
 
 
 class Conversion(Spec):
-    """固定外部转换规范，M01 不执行转换。"""
+    """记录由外部执行的转换规范。"""
 
     rule: Name
     rounding: Name

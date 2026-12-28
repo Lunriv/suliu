@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1000" height="492" viewBox="0 0 1000 492" role="img" aria-labelledby="title desc">
+  <title id="title">溯流的数据流转与反馈 · Data flow in Suliu</title>
+  <desc id="desc">数据按版本接入，直接查询和正式供应各自选取输入，交付时按权限发送。计算结果和外部反馈经复核后可用于修订。Direct reads and published releases select data independently. Results and feedback can inform a new revision after review.</desc>
+  <defs>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="5" cy="5" r="1" fill="#dfe5da"/>
+    </pattern>
+    <marker id="forward" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="5" markerHeight="5" orient="auto">
+      <path fill="#1d6b66" d="M1 1 11 6 1 11Z"/>
+    </marker>
+    <marker id="back" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="5" markerHeight="5" orient="auto">
+      <path fill="#c24e2d" d="M1 1 11 6 1 11Z"/>
+    </marker>
+    <style>
+      text { text-anchor:middle; font: 600 23px "Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; fill:#123d3f; }
+      .en { font: 17px "Segoe UI","Helvetica Neue",Arial,sans-serif; fill:#456566; }
+      .note { font-size:19px; font-weight:500; fill:#195e59; }
+      .return { fill:#a53719; }
+      .wire { fill:none; stroke:#1d6b66; stroke-width:3; marker-end:url(#forward); }
+      .feedback { fill:none; stroke:#c24e2d; stroke-width:3; stroke-dasharray:7 6; marker-end:url(#back); }
+      .ink { fill:#fdfcf6; stroke:#143f41; stroke-width:2.7; stroke-linejoin:round; stroke-linecap:round; }
+      .shade { fill:#b3d9ce; }
+      .green { fill:#22766c; }
+      .red { fill:#d45232; }
+      .sheet { stroke:#1d6b66; stroke-width:1.8; fill:#f6faf5; }
+    </style>
+    <g id="tick">
+      <circle class="red" r="15" stroke="#fbfaf5" stroke-width="3.5"/>
+      <path stroke="#fff" stroke-width="3" fill="none" d="m-6 0 4 4 8-9"/>
+    </g>
+    <g id="layer" class="ink">
+      <path class="shade" d="M-45 0v8L0 30l45-22V0Z"/>
+      <path class="green" d="M0 22v8L45 8V0Z"/>
+      <path d="M-45 0 0-22 45 0 0 22Z"/>
+    </g>
+  </defs>
+  <rect x=".8" y=".8" width="998.4" height="490.4" fill="#faf9f3" rx="14" stroke="#d8dfd4" stroke-width="1.6"/>
+  <rect x="2" y="2" width="996" height="488" rx="14" fill="url(#dots)" opacity=".8"/>
+
+  <!-- A request and a release are two independent ways to select an input. -->
+  <g class="wire">
+    <path d="M151 115H232"/>
+    <path d="M354 115h12q16 0 16-16V81q0-16 16-16h6"/>
+    <path d="M354 115h12q16 0 16 16v18q0 16 16 16h6"/>
+    <path d="M593 65h9q16 0 16 16v18q0 16 16 16h10"/>
+    <path d="M593 165h9q16 0 16-16v-18q0-16 16-16h10"/>
+    <path d="M762 115h81"/>
+    <path d="M268 229v20q0 18-18 18H110q-18 0-18 18v14"/>
+    <path d="M156 348H437"/>
+  </g>
+  <g class="feedback">
+    <path d="M907 229v70"/>
+    <path d="M847 348H564"/>
+    <path d="M500 298v-13q0-18-18-18H338q-18 0-18-18v-21"/>
+  </g>
+  <g class="ink" transform="translate(92 111)">
+    <path class="shade" d="M-42-26v51c0 18 57 18 57 0v-51"/>
+    <path d="M-42 7c0 17 57 17 57 0v-17c0 17-57 17-57 0Z"/>
+    <ellipse cx="-13.5" cy="-26" rx="28.5" ry="12"/>
+    <path d="M-34-9v2m0 14v2m0 14v2"/>
+    <path d="M-5-14h31L40 0v40H-5Z"/>
+    <path class="green" d="M26-14V0h14Z"/>
+    <path d="M5 9h21M5 18h24M5 27h15"/>
+  </g>
+  <text x="92" y="189">数据源</text>
+  <text class="en" x="92" y="213">Sources</text>
+  <text class="note" x="190" y="101">接入</text>
+  <text class="en" x="190" y="143">Ingest</text>
+
+  <g transform="translate(294 110)">
+    <use xlink:href="#layer" y="13"/>
+    <use xlink:href="#layer" y="-3"/>
+    <use xlink:href="#layer" y="-19"/>
+    <path fill="#d45232" d="m-15-19 15-7 15 7-15 7Z"/>
+  </g>
+  <text x="294" y="189">数据版本</text>
+  <text class="en" x="294" y="213">Versions</text>
+
+  <rect class="sheet" x="415" y="29" width="170" height="72" rx="12"/>
+  <text x="500" y="61">直接查询</text>
+  <text class="en" x="500" y="85">Direct query</text>
+  <rect class="sheet" x="415" y="129" width="170" height="72" rx="12"/>
+  <text x="500" y="161">正式供应</text>
+  <text class="en" x="500" y="185">Published release</text>
+
+  <g class="ink" transform="translate(704 112)">
+    <path class="shade" d="M-35-27h50v66h-50Z"/>
+    <path d="M-24-39h35l16 16v52h-51Z"/>
+    <path class="green" d="M11-39v16h16Z"/>
+    <path d="M-13-18h13m-13 12h28M-13 6h19M-13 18h11"/>
+    <use xlink:href="#tick" x="25" y="25"/>
+  </g>
+  <text x="704" y="189">受控交付</text>
+  <text class="en" x="704" y="213">Delivery</text>
+
+  <g class="ink" transform="translate(907 114)">
+    <rect class="shade" x="-41" y="-36" width="82" height="59" rx="6"/>
+    <rect x="-33" y="-28" width="66" height="43" rx="2"/>
+    <path d="M-9 23v11h-12 42H9V23Z" class="shade"/>
+    <path d="M-13-14l-8 8 8 8m26-16 8 8-8 8"/>
+    <path stroke="#c24e2d" stroke-width="3" d="M4-17-4 5"/>
+  </g>
+  <text x="907" y="189">应用与 AI</text>
+  <text class="en" x="907" y="213">Clients</text>
+
+  <!-- Results and external evidence can only influence a version through review. -->
+  <g class="ink" transform="translate(92 348)">
+    <path d="M-41 34h82"/>
+    <path class="shade" d="M-34 34V8h15v26ZM-8 34v-39H7v39Z"/>
+    <path class="green" d="M18 34v-59h15v59Z"/>
+    <path d="M-36-8-12-27 1-17 26-39" fill="none"/>
+    <circle cx="-12" cy="-27" r="4" class="red" stroke="none"/>
+    <circle cx="26" cy="-39" r="5" class="red" stroke="none"/>
+  </g>
+  <text x="92" y="425">计算与分析</text>
+  <text class="en" x="92" y="449">Compute &amp; analyze</text>
+  <text class="note" x="295" y="333">结果与发现</text>
+  <text class="en" x="295" y="378">Results &amp; findings</text>
+
+  <g class="ink" transform="translate(500 348)">
+    <rect x="-33" y="-35" width="55" height="70" rx="5" class="shade"/>
+    <path d="M-25-26h39v52h-39Z"/>
+    <rect x="-19" y="-40" width="27" height="14" rx="4"/>
+    <path d="M-15-13H5M-15-4H0M-15 5h5"/>
+    <path class="green" d="M23 18 42 34l-6 7-19-19Z"/>
+    <circle cx="13" cy="11" r="17"/>
+    <path stroke="#c24e2d" stroke-width="3.5" fill="none" d="m5 11 5 5 10-11"/>
+  </g>
+  <text x="500" y="425">复核与修订</text>
+  <text class="en" x="500" y="449">Review &amp; revise</text>
+  <text class="note return" x="410" y="253">获准采用</text>
+  <text class="en" x="410" y="293">If approved</text>
+
+  <g class="ink" transform="translate(907 348)">
+    <path class="shade" d="M-19 10v7q0 8 8 8h26l17 14V25h1q8 0 8-8v-29q0-9-9-9h-8"/>
+    <path d="M-42-26q0-8 8-8h49q8 0 8 8V4q0 8-8 8h-27l-19 14V12h-3q-8 0-8-8Z"/>
+    <path d="M-30-18H6m-36 12h23"/>
+    <use xlink:href="#tick" x="24" y="9"/>
+  </g>
+  <text x="907" y="425">外部反馈</text>
+  <text class="en" x="907" y="449">Feedback</text>
+  <text class="note return" x="705" y="333">签收、使用与效果</text>
+  <text class="en" x="705" y="378">Receipt, use &amp; impact</text>
+</svg>

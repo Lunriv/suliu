@@ -1,4 +1,4 @@
-"""U03 多输入准入。同一组合两端各自签发，M04 只获得本次需要的映射与判断。"""
+"""分别核实两个输入的组合许可，只向计算引擎传递本次所需的映射和身份判断。"""
 
 from dataclasses import dataclass, field, replace
 from uuid import UUID
@@ -82,7 +82,7 @@ def _mapping(tx, ctx, term, at, opened, node):
     expected = {r.conversion_rule for r in resolution.fields if r.conversion_rule}
     if expected != {item.rule for item in term.conversions}:
         raise LogicError("conversion_required", (node.key, "on"))
-    # 已按源模型核对方向和语义，M04 按节点当前的局部字段名绑定。
+    # 方向和语义已按来源模型核对。执行时按节点当前的局部字段名绑定。
     return resolution.model_copy(
         update={
             "fields": tuple(
