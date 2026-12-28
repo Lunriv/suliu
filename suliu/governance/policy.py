@@ -61,7 +61,10 @@ ACTIONS = {
     "domain": {
         "register",
         "register_source",
+        "manage_source_metadata",
         "trace",
+        "export_lineage",
+        "bind_delivery_destination",
         "withdraw",
         "dispose_representation",
         "verify_disposition",
@@ -99,7 +102,7 @@ ACTIONS = {
         "combine",
         "use_mapping",
     },
-    "source": {"submit", "submit_file", "rebind"},
+    "source": {"submit", "submit_file", "rebind", "inspect_source_progress"},
     "submission": {
         "export",
         "list",
@@ -510,7 +513,7 @@ class Use:
     identity_scope: IdentityScope | None = None
     other_target: Target | None = None
     binding_revision: int | None = None
-    input_positions: tuple[int, ...] | None = None
+    input_positions: tuple[int, ...] | range | None = None
     combine: bool = False
     assess: bool = False
     approve: bool = False

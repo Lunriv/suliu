@@ -6,7 +6,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from . import ingestion, storage
-from .computation.plan import Result
+from .computation.plan import ResultBasis
 from .context import RequestContext
 from .database import Database, Session
 from .governance.policy import Decision, Target, Use
@@ -114,7 +114,7 @@ class Processing:
 
 @dataclass(frozen=True)
 class Projection:
-    """仅供同次 U03→U06 交接。外部请求不能提交或复用。"""
+    """仅供本次查询在交付时复核。外部请求不能提交或复用。"""
 
     ref: UUID
     decision: Decision
@@ -172,7 +172,7 @@ def bind_resume(tx, ctx, use, file):
 def approve_result(
     tx: Session,
     ctx: RequestContext,
-    result: Result,
+    result: ResultBasis,
     *,
     recipient: str,
     prior: Projection | None = None,

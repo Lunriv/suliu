@@ -1,4 +1,4 @@
-"""M02 来源绑定、可信送达身份及整批对账。"""
+"""管理来源绑定、核对送达身份，并对整批数据进行对账。"""
 
 import json
 from collections import Counter
@@ -13,7 +13,15 @@ from psycopg.types.json import Jsonb
 from .context import RequestContext
 from .database import Session
 from .model.changes import Change, Occurrence, SourceRef, apply_patch, validate_changes
-from .model.registry import Domain, ResolvedModel, admit_new_use, resolve_model
+from .model.observations import FieldMapping, SchemaObservation
+from .model.registry import (
+    Domain,
+    ResolvedModel,
+    admit_new_use,
+    ensure_domain,
+    resolve_model,
+)
+from .model.segments import Segment
 from .model.validation import Issue, validate_shape
 
 
@@ -87,6 +95,141 @@ def domain_of(ctx: RequestContext) -> Domain:
     return Domain(ctx.identity.organization, ctx.domain)
 
 
+def observe_schema(tx, ctx, basis, observation: SchemaObservation):
+    ensure_domain(tx, domain_of(ctx), basis)
+    fields = [
+        f.model_dump(mode="json", by_alias=True, exclude_none=True)
+        for f in observation.fields
+    ]
+    return tx.execute(
+        """INSERT INTO ingestion.schema_observation
+             (domain_id,namespace,object_key,kind,native_id,observed_at,coverage,
+              fields,limitations,evidence)
+           SELECT id,%s,%s,%s,%s,%s,%s,%s,%s,%s FROM model.domain
+           WHERE organization=%s AND domain_key=%s
+           RETURNING id,recorded_at""",
+        (
+            observation.namespace,
+            observation.object_key,
+            observation.kind,
+            observation.native_id,
+            observation.observed_at,
+            observation.coverage,
+            Jsonb(fields),
+            Jsonb(observation.limitations),
+            evidence(ctx, basis),
+            ctx.identity.organization,
+            ctx.domain,
+        ),
+    ).fetchone()
+
+
+def get_observations(tx, domain, refs):
+    rows = tx.execute(
+        """SELECT o.id,o.recorded_at,o.namespace,o.object_key,o.kind,o.native_id,
+                  o.observed_at,o.coverage,o.fields,o.limitations
+           FROM ingestion.schema_observation o JOIN model.domain d ON d.id=o.domain_id
+           WHERE d.organization=%s AND d.domain_key=%s AND o.id=ANY(%s::uuid[])""",
+        (domain.organization, domain.key, list(refs)),
+    ).fetchall()
+    if len(rows) != len(set(refs)):
+        raise IntakeError("not_found")
+    return {
+        ref: (
+            recorded,
+            SchemaObservation(
+                namespace=namespace,
+                object_key=key,
+                kind=kind,
+                native_id=native,
+                observed_at=at,
+                coverage=coverage,
+                fields=fields,
+                limitations=limits,
+            ),
+        )
+        for ref, recorded, namespace, key, kind, native, at, coverage, fields, limits in rows
+    }
+
+
+def list_observations(tx, domain, namespace, key, history, cutoff, after, limit):
+    # 外部时点决定哪份观察较新。首次查询的平台时点排除续页期间新接收的观察。
+    return tx.execute(
+        """WITH visible AS (
+               SELECT o.id,o.recorded_at,o.namespace,o.object_key,o.kind,
+                      o.observed_at,o.coverage,
+                      row_number() OVER (
+                          PARTITION BY o.namespace,o.kind,(o.native_id IS NULL),
+                                       coalesce(o.native_id,o.object_key)
+                          ORDER BY o.observed_at DESC,o.recorded_at DESC,o.id DESC
+                      ) AS version
+               FROM ingestion.schema_observation o JOIN model.domain d ON d.id=o.domain_id
+               WHERE d.organization=%(org)s AND d.domain_key=%(domain)s
+                 AND (%(ns)s::text IS NULL OR o.namespace=%(ns)s)
+                 AND o.recorded_at<=coalesce(%(cutoff)s::timestamptz,statement_timestamp())
+           ), chosen AS (
+               SELECT * FROM visible WHERE (%(history)s OR version=1)
+                 AND (%(key)s::text IS NULL OR object_key=%(key)s)
+           )
+           SELECT id,recorded_at,namespace,object_key,kind,observed_at,coverage,
+                  coalesce(%(cutoff)s::timestamptz,statement_timestamp())
+           FROM chosen WHERE %(after)s::uuid IS NULL OR (observed_at,recorded_at,id) <
+                (SELECT observed_at,recorded_at,id FROM chosen WHERE id=%(after)s)
+           ORDER BY observed_at DESC,recorded_at DESC,id DESC LIMIT %(limit)s""",
+        {
+            "org": domain.organization,
+            "domain": domain.key,
+            "ns": namespace,
+            "key": key,
+            "history": history,
+            "cutoff": cutoff,
+            "after": after,
+            "limit": limit + 1,
+        },
+    ).fetchall()
+
+
+def observation_bindings(tx, ref):
+    return tx.execute(
+        """SELECT l.source_id,l.binding_revision,m.target_revision,l.field_mappings
+           FROM ingestion.binding_observation l JOIN ingestion.binding b
+             ON (b.source_id,b.revision)=(l.source_id,l.binding_revision)
+           JOIN model.binding m ON m.revision_id=b.contract_revision AND m.role='model'
+           WHERE l.observation_id=%s ORDER BY b.effective_at DESC,l.source_id""",
+        (ref,),
+    ).fetchall()
+
+
+def link_observations(
+    tx: Session,
+    domain: Domain,
+    binding: Binding,
+    model: ResolvedModel,
+    refs: tuple[UUID, ...],
+    mappings: tuple[FieldMapping, ...],
+):
+    observed = get_observations(tx, domain, refs)
+    paths = {ref: {f.path for f in item.fields} for ref, (_, item) in observed.items()}
+    links = {ref: [] for ref in refs}
+    for link in mappings:
+        try:
+            paths[link.observation_ref].remove(link.path)
+            model.descriptor.field(link.target)
+        except KeyError:
+            raise IntakeError("field_mapping_conflict") from None
+        links[link.observation_ref].append({"path": link.path, "target": link.target})
+    tx.execute(
+        """INSERT INTO ingestion.binding_observation
+               (source_id,binding_revision,observation_id,field_mappings)
+           SELECT %s,%s,key::uuid,value FROM jsonb_each(%s)""",
+        (
+            binding.source,
+            binding.revision,
+            Jsonb({str(ref): values for ref, values in links.items()}),
+        ),
+    )
+
+
 def inspect_input(tx: Session, domain: Domain, contract: UUID) -> ResolvedModel:
     model = resolve_model(tx, domain, revision=contract)
     if model.contract_revision is None:
@@ -94,20 +237,15 @@ def inspect_input(tx: Session, domain: Domain, contract: UUID) -> ResolvedModel:
     return model
 
 
-def _admit_binding(tx: Session, domain: Domain, contract: UUID):
-    model = inspect_input(tx, domain, contract)
-    admit_new_use(tx, "binding", contract, model.revision)
-
-
 def register_source(
     tx: Session,
     ctx: RequestContext,
     basis: str,
     key: str,
-    contract: UUID,
+    model: ResolvedModel,
     trusted_keys: bool,
 ) -> Binding:
-    _admit_binding(tx, domain_of(ctx), contract)
+    admit_new_use(tx, "binding", model.contract_revision, model.revision)
     row = tx.execute(
         """
         INSERT INTO ingestion.source (domain_id,source_key,protocol,trusted_keys)
@@ -118,7 +256,7 @@ def register_source(
     ).fetchone()
     if not row:
         raise IntakeError("source_conflict")
-    return _bind(tx, ctx, basis, row[0], contract, 1)
+    return _bind(tx, ctx, basis, row[0], model.contract_revision, 1)
 
 
 def _bind(
@@ -223,14 +361,14 @@ def rebind(
     basis: str,
     source: UUID,
     previous: int,
-    contract: UUID,
+    model: ResolvedModel,
 ) -> Binding:
     domain = domain_of(ctx)
     binding, _ = current_binding(tx, domain, source)
     if binding.revision != previous:
         raise IntakeError("binding_conflict")
-    _admit_binding(tx, domain, contract)
-    return _bind(tx, ctx, basis, source, contract, previous + 1)
+    admit_new_use(tx, "binding", model.contract_revision, model.revision)
+    return _bind(tx, ctx, basis, source, model.contract_revision, previous + 1)
 
 
 def reconcile_batch(
@@ -313,6 +451,7 @@ def accept_submission(
     key: str | None,
     change: Change | None = None,
     originals: tuple[str, ...] = (),
+    segment: Segment | None = None,
 ) -> tuple[Submission, bool]:
     """仅对协议确认的重送查原决定。返回是否需要本事务新建成员表示。"""
     domain = domain_of(ctx)
@@ -336,6 +475,8 @@ def accept_submission(
         else ""
     )
     digest = None
+    if segment and key is None:
+        raise IntakeError("untrusted_key")
     if key is not None:
         if not trusted:
             raise IntakeError("untrusted_key")
@@ -343,7 +484,8 @@ def accept_submission(
         canonical = json.dumps(
             [revision, expected, members]
             + ([header] if header else [])
-            + ([originals] if originals else []),
+            + ([originals] if originals else [])
+            + ([segment.model_dump(mode="json")] if segment else []),
             sort_keys=True,
             separators=(",", ":"),
         )
@@ -396,7 +538,19 @@ def accept_submission(
                         )
                     )
                 if policy.identity == "source_key":
-                    record_revisions(tx, source, created[0], model, change, members)
+                    positions = None
+                    if segment:
+                        # 缺段可由另一次送达补齐。未通过核对的成员仍存原件，但不占用源修订。
+                        positions = set(checked.valid)
+                        if change.action in ("patch", "remove"):
+                            positions = {
+                                i
+                                for i in positions
+                                if change.references[i].previous_revision is not None
+                            }
+                    record_revisions(
+                        tx, source, created[0], model, change, members, positions
+                    )
             else:
                 batch = reconcile_batch(model, members, expected)
             if batch.conflicts or batch.unknown or paths:
@@ -429,10 +583,12 @@ def accept_submission(
     raise IntakeError("binding_conflict")
 
 
-def record_revisions(tx, source, submission, model, change, members):
+def record_revisions(tx, source, submission, model, change, members, positions=None):
     """按源修订归并身份，保留每次送达。目标选择和送达编号不决定源事实。"""
     rows = []
     for i, (ref, member) in enumerate(zip(change.references, members, strict=True)):
+        if positions is not None and i not in positions:
+            continue
         full = change.action in ("append", "replace")
         claim = [
             str(model.revision),

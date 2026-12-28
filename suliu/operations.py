@@ -1,4 +1,4 @@
-"""U10 由应用层核权并安排事务。工作进程与 HTTP 入口复用相同的操作。"""
+"""为工作进程和 HTTP 入口提供统一的任务授权与事务边界。"""
 
 import hashlib
 import json
@@ -80,6 +80,10 @@ def _reason(exc):
     if isinstance(exc, ObjectUnavailable):
         return "object_store_unavailable"
     return str(exc)
+
+
+def _maintenance_targets(request):
+    return {t.key: (t.adopt.dataset, t.adopt.scope_key) for t in request.outputs}
 
 
 class Operations:
@@ -167,13 +171,7 @@ class Operations:
                     body.expires_at,
                 )
 
-                def targets(request):
-                    return {
-                        take.key: (take.adopt.dataset, take.adopt.scope_key)
-                        for take in request.outputs
-                    }
-
-                if targets(prior) != targets(body.evaluation):
+                if _maintenance_targets(prior) != _maintenance_targets(body.evaluation):
                     raise RuntimeConflict("target_changed")
                 request = body.evaluation
                 virtual = None
@@ -191,6 +189,64 @@ class Operations:
                 tx, ctx, task, number + 1, request, body, decision, virtual=virtual
             )
             return confirm(work.ticket(tx, ctx, task))
+
+    def preview(self, ctx, body):
+        from .evaluations import Evaluation, prepare
+
+        with authorized_transaction(self.db, ctx) as tx:
+            tx.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            _permit(tx, ctx, "register_work")
+            _permit(tx, ctx, "inspect_work")
+            _validate(
+                body.action,
+                body.evaluation,
+                self.db.settings.max_members,
+                body.expires_at,
+            )
+            if body.taskRef:
+                action, _, spec, _ = work.prior_run(
+                    tx, ctx, body.taskRef, body.expectedRun, preview=True
+                )
+                if action != "maintain" or _maintenance_targets(
+                    Evaluation.model_validate(spec)
+                ) != _maintenance_targets(body.evaluation):
+                    raise RuntimeConflict("target_changed")
+            if tx.execute(
+                "SELECT least(%s::timestamptz,%s::timestamptz)<=statement_timestamp()",
+                (body.expires_at, body.deadline),
+            ).fetchone()[0]:
+                raise RuntimeConflict("deadline_elapsed")
+            call = prepare(tx, self.db, ctx, body.evaluation)
+            return operations_maintenance.preview(tx, self.db, ctx, call)
+
+    def recompute(self, ctx, run, body, confirm):
+        from .computation.request import Evaluation, Take
+
+        with authorized_transaction(self.db, ctx) as tx:
+            decision = _permit(tx, ctx, "register_work")
+            _permit(tx, ctx, "inspect_work")
+            spec, virtual = work.confirmed_port(tx, ctx, run, body.port)
+            # 原运行的确定输入和内部虚拟切面保持不变。只替换输出方式，永不写回采用。
+            request = Evaluation.model_validate(spec).model_copy(
+                update={
+                    "outputs": (
+                        Take(
+                            key=body.port, mode="reference", expires_at=body.expires_at
+                        ),
+                    ),
+                    "independent": False,
+                }
+            )
+            task, _ = work.register(tx, ctx, "evaluate", None, None, decision)
+            self._begin(tx, ctx, task, 1, request, body, decision, virtual=virtual)
+            return confirm(work.ticket(tx, ctx, task))
+
+    def history(self, ctx, task, before, limit):
+        with authorized_transaction(self.db, ctx) as tx:
+            _permit(tx, ctx, "inspect_work")
+            return work.history(
+                tx, ctx, task, before, min(limit, self.db.settings.max_members)
+            )
 
     def resume(self, ctx, task, run, confirm):
         with authorized_transaction(self.db, ctx) as tx:
@@ -285,7 +341,7 @@ class Operations:
             with tx.savepoint():
                 request = Evaluation.model_validate(claim.specification)
                 call = prepare_port(tx, self.db, ctx, request, claim.port)
-                _, prior = operations_maintenance.plan(tx, self.db, ctx, call)
+                _, prior, _ = operations_maintenance.plan(tx, self.db, ctx, call)
                 return prior
         except Denied:
             raise
@@ -310,7 +366,7 @@ class Operations:
                     call = prepare_port(tx, self.db, ctx, request, claim.port)
                     basis = prior = None
                     if claim.action == "maintain":
-                        basis, prior = operations_maintenance.plan(
+                        basis, prior, _ = operations_maintenance.plan(
                             tx, self.db, ctx, call
                         )
                     if prior:

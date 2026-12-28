@@ -1,13 +1,14 @@
 """数据集登记、要求换版、采用与质量决定。受管读取由交付链路负责。"""
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import AwareDatetime, Field
 
 from .api import UseRequest, check_member_count, receipt_check
 from .computation.request import AdoptionTarget, Evaluation
+from .dataset_changes import DatasetChanges, inspect_changes
 from .datasets import (
     AdoptResult,
     Candidate,
@@ -20,6 +21,7 @@ from .datasets import (
 from .derived import register_virtual
 from .model.descriptor import Name
 from .service.products import Commitment, Version
+from .service_api import Context
 from .storage import Composition
 from .targets import AssetReceipt, ProductReceipt, define_asset, define_product
 
@@ -97,6 +99,12 @@ class Judge(UseRequest):
 
 class Adopt(UseRequest):
     candidate: Candidate
+
+
+class ChangeLookup(Context):
+    selection: UUID | None = None
+    previous: UUID | None = None
+    scopeKey: Name | None = None
 
 
 def dataset_routes() -> APIRouter:
@@ -210,6 +218,17 @@ def dataset_routes() -> APIRouter:
         变化提交须在 corrections 中获准，完整替换即使首版也用 correction。采用时核质量另需来源 assess。
         """
         return use_case(request, body, AdoptResult).adopt(id, body.candidate)
+
+    @router.get(
+        "/datasets/{id}/changes",
+        operation_id="inspectDatasetChanges",
+        response_model_exclude_unset=True,
+    )
+    def changes(
+        request: Request, id: UUID, options: Annotated[ChangeLookup, Query()]
+    ) -> DatasetChanges:
+        """按指定选择或当前分区与前次采用对照。需 trace 和目标 verify_quality，维护影响另核 inspect_work。"""
+        return inspect_changes(request.state.db, options.context(request), id, options)
 
     @router.post("/judgments", status_code=201, operation_id="judgeQuality")
     def judge(request: Request, body: Judge) -> JudgmentResult:

@@ -15,6 +15,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     ValidationError,
+    model_validator,
 )
 from starlette.datastructures import UploadFile
 
@@ -23,8 +24,11 @@ from .governance.quality import Observation
 from .ingestion import IntakeError, Submission
 from .model.changes import Change
 from .model.descriptor import ChangeAction, Name, integer_value
+from .model.observations import FieldMapping
+from .model.segments import NativeCursor, PositionName, Segment, SegmentMode
 from .model.validation import Issue
 from .objects import Volume
+from .observation_api import add_observation_routes
 from .sources import Sources, SourceTarget
 
 Count = Annotated[
@@ -40,23 +44,46 @@ Count = Annotated[
 Revision = Annotated[StrictInt, Field(gt=0, le=2**63 - 1)]
 
 
-class Registration(UseRequest):
+class BindingRequest(UseRequest):
+    contract_revision: UUID = Field(alias="contractRevision")
+    observation_refs: tuple[UUID, ...] = Field((), alias="observationRefs")
+    field_mappings: tuple[FieldMapping, ...] = Field((), alias="fieldMappings")
+
+    @model_validator(mode="after")
+    def observations(self):
+        refs = set(self.observation_refs)
+        if len(refs) != len(self.observation_refs) or any(
+            mapping.observation_ref not in refs for mapping in self.field_mappings
+        ):
+            raise ValueError("invalid observation references")
+        return self
+
+
+class Registration(BindingRequest):
     source_key: Name = Field(alias="sourceKey")
     protocol: Literal["json"]
     trusted_keys: StrictBool = Field(False, alias="trustedKeys")
     expected_revision: None = Field(alias="expectedRevision")
-    contract_revision: UUID = Field(alias="contractRevision")
 
 
-class Rebinding(UseRequest):
+class Rebinding(BindingRequest):
     expected_revision: Revision = Field(alias="expectedRevision")
-    contract_revision: UUID = Field(alias="contractRevision")
 
 
 class SubmissionHeader(UseRequest):
     binding_revision: Revision = Field(alias="bindingRevision")
     submission_key: Name | None = Field(None, alias="submissionKey")
     change: Change | None = None
+    segment: Segment | None = None
+
+    @model_validator(mode="after")
+    def identified_segment(self):
+        if self.segment and (
+            not self.submission_key
+            or (self.change and self.segment.generation != self.change.generation)
+        ):
+            raise ValueError("segment requires a matching generation and trusted key")
+        return self
 
 
 class Delivery(SubmissionHeader):
@@ -204,6 +231,41 @@ class Inspection(UseRequest):
     )
 
 
+class ProgressQuery(UseRequest):
+    scope: tuple[str, ...] = ("batch",)
+    bindingRevision: int = Field(gt=0, le=2**63 - 1)
+    generation: PositionName
+    partition: PositionName
+    limit: int = Field(20, ge=1, le=100)
+    cursor: str | None = Field(None, max_length=100)
+
+
+class Interval(BaseModel):
+    start: Count
+    end: Count
+
+
+class SegmentReceipt(Interval):
+    submission: UUID
+    receivedAt: datetime
+    coverage: Literal["complete", "partial", "unknown"]
+    state: Literal["confirmed", "waiting", "incomplete", "conflict"]
+
+
+class ProgressReply(BaseModel):
+    source: UUID
+    bindingRevision: int
+    generation: PositionName
+    partition: PositionName
+    mode: SegmentMode | None = None
+    confirmedThrough: Count
+    resumeCursor: NativeCursor | None = None
+    gaps: list[Interval]
+    gapsTruncated: bool
+    items: list[SegmentReceipt]
+    nextCursor: str | None
+
+
 class QualityPreview(BaseModel):
     requirement: UUID
     verdict: str
@@ -259,6 +321,7 @@ def receipt_reply(result: Submission):
 
 def source_routes(*, files=False) -> APIRouter:
     router = APIRouter()
+    add_observation_routes(router)
     formats = {"application/json": {"schema": _delivery_schema()}}
     if files:
         formats["multipart/form-data"] = {
@@ -297,7 +360,11 @@ def source_routes(*, files=False) -> APIRouter:
     )
     def register(request: Request, body: Registration):
         return use_case(request, body).register(
-            body.source_key, body.contract_revision, body.trusted_keys
+            body.source_key,
+            body.contract_revision,
+            body.trusted_keys,
+            body.observation_refs,
+            body.field_mappings,
         )
 
     @router.post(
@@ -308,7 +375,11 @@ def source_routes(*, files=False) -> APIRouter:
     )
     def rebind(request: Request, id: UUID, body: Rebinding):
         return use_case(request, body).rebind(
-            id, body.expected_revision, body.contract_revision
+            id,
+            body.expected_revision,
+            body.contract_revision,
+            body.observation_refs,
+            body.field_mappings,
         )
 
     @router.post(
@@ -337,12 +408,35 @@ def source_routes(*, files=False) -> APIRouter:
             body.expected_count,
             body.submission_key,
             body.change,
+            segment=body.segment,
             volumes=getattr(request.state, "volumes", ()),
             store=request.app.state.originals,
         )
         if not created:
             response.status_code = 200
         return receipt_reply(result)
+
+    @router.get(
+        "/sources/{id}/progress",
+        response_model=ProgressReply,
+        operation_id="inspectSourceProgress",
+    )
+    def inspect_progress(
+        request: Request, id: UUID, query: Annotated[ProgressQuery, Query()]
+    ):
+        """按绑定、代次、分区查连续接收位置和历史区间。先核 inspect_source_progress。接收进度不代表采用或供应。"""
+        return Sources(
+            request.state.db,
+            query.context(request),
+            confirm=receipt_check(request, ProgressReply),
+        ).progress(
+            id,
+            query.bindingRevision,
+            query.generation,
+            query.partition,
+            query.limit,
+            query.cursor,
+        )
 
     @router.get(
         "/submissions/{id}",

@@ -1,4 +1,4 @@
-"""U03 / U06 只解析本次请求的公开端口。来源处理与交接复用受管路径。"""
+"""解析本次请求使用的公开端口，沿用受管读取的来源授权与交付流程。"""
 
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -244,57 +244,61 @@ def _open(tx, ctx, use, authority, route, paths=None):
 
 def describe(db, ctx, target):
     with authorized_transaction(db, ctx) as tx:
-        use, authority, selection, routes = _resolve(tx, ctx, target)
-        ports = []
-        actions = authority.permissions.actions
-        for route in routes.values():
-            item = route.item
-            try:
-                access, decision = _open(tx, ctx, use, authority, route)
-                _, model, visible = managed.describe_fixed(
-                    tx,
-                    ctx,
-                    route.content,
-                    db.settings.max_members,
-                    route.fixed,
-                    decision,
-                    access,
-                    publication=route.item.requirement,
-                )
-            except (Denied, storage.ReadError):
-                continue
-            paths = {
-                p
-                for p, origin in route.paths.items()
-                if origin in visible.permissions.project
-            }
-            # 只有整条路径都获准时才能投影父对象，映射端不合成嵌套对象。
-            physical = operations(model.descriptor, visible.permissions.project, set())[
-                "project"
-            ]
-            offered = {
-                key: source
-                for key, source in _paths(route, paths).items()
-                if source in physical
-            }
-            if offered:
-                actions -= {"verify_delivery", "export"} - visible.permissions.actions
-                ports.append(
-                    {
-                        "input": SupplyInput(
-                            target=target,
-                            selection=selection,
-                            port=item.port,
-                            role=item.role,
-                            ordinal=item.ordinal,
-                        ),
-                        "descriptor": published(route.descriptor, paths),
-                        "project": list(offered),
-                    }
-                )
-        if not ports:
-            raise Denied(use, "supply_unavailable")
-        return ports, actions
+        return describe_in(tx, ctx, target)
+
+
+def describe_in(tx, ctx, target):
+    use, authority, selection, routes = _resolve(tx, ctx, target)
+    ports = []
+    actions = authority.permissions.actions
+    for route in routes.values():
+        item = route.item
+        try:
+            access, decision = _open(tx, ctx, use, authority, route)
+            _, model, visible = managed.describe_fixed(
+                tx,
+                ctx,
+                route.content,
+                tx.settings.max_members,
+                route.fixed,
+                decision,
+                access,
+                publication=route.item.requirement,
+            )
+        except (Denied, storage.ReadError):
+            continue
+        paths = {
+            p
+            for p, origin in route.paths.items()
+            if origin in visible.permissions.project
+        }
+        # 只有整条路径都获准时才能投影父对象，映射端不合成嵌套对象。
+        physical = operations(model.descriptor, visible.permissions.project, set())[
+            "project"
+        ]
+        offered = {
+            key: source
+            for key, source in _paths(route, paths).items()
+            if source in physical
+        }
+        if offered:
+            actions -= {"verify_delivery", "export"} - visible.permissions.actions
+            ports.append(
+                {
+                    "input": SupplyInput(
+                        target=target,
+                        selection=selection,
+                        port=item.port,
+                        role=item.role,
+                        ordinal=item.ordinal,
+                    ),
+                    "descriptor": published(route.descriptor, paths),
+                    "project": list(offered),
+                }
+            )
+    if not ports:
+        raise Denied(use, "supply_unavailable")
+    return ports, actions
 
 
 def _paths(route, paths):

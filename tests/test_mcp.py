@@ -185,6 +185,21 @@ def test_stdio_scoped_query_delivery_and_lineage(db, tmp_path):
         entries = invoke(reader, "list_catalog_entries")["items"]
         (entry,) = entries
         target = entry["description"]["target"]
+        hit = invoke(reader, "search_catalog", q="name")["items"][0]
+        assert hit["target"]["ref"] == target
+        fields = invoke(reader, "list_fields", target=target, path=["array", "x"])
+        for invalid in ([], ["name", {}], [""]):
+            bad = reader.respond(
+                call("list_fields", {"target": target, "path": invalid})
+            )
+            assert bad["result"]["isError"]
+        assert fields["items"][0]["path"] == ["array", "x"]
+        assert "internal" not in str(fields)
+        assert list(reader.client.search_catalog(q="name")) == [hit]
+        assert (
+            list(reader.client.list_fields(target=target, path=["array", "x"]))
+            == fields["items"]
+        )
         detail = invoke(reader, "get_capabilities", target=target)
         model = invoke(
             reader, "get_model_revision", target=target, rev=entry["revision"]
@@ -399,6 +414,88 @@ def test_finding_preserves_revision_and_evidence(db, client):
         assert reported == expected
 
 
+def test_archive_profiles_lineage_and_value_with_public_bindings(db, tmp_path):
+    from .test_service import known, query
+
+    archive = tmp_path / "suliu-mcp.pyz"
+    release.mcp_archive(archive)
+    with running_server(db.settings, service_app) as api:
+        binding = analysis.numeric_source(
+            api, actions=[*exploration.ACTIONS, "trace", "export_lineage"]
+        )
+        item, right = analysis.batch(api, binding, 1, [8, 10])
+        for unit in ("observations", "evaluations"):
+            exploration.budget(api, unit, 10)
+        source = item["target"]["ref"]
+        sent = query(api, known(source, ("x",)))
+        claim = analysis.analyze(api, item, criterion=analysis.RULE)
+        issued = analysis.issue(api, [analysis.member(claim)])
+        actual = analysis.finding(api, issued)
+
+        def requests(*batch, token="user"):
+            return stdio(api.base_url, list(batch), token=token, archive=archive)
+
+        listing = rpc("tools/list", {"_meta": META})
+        tools, spec = requests(listing, call("get_capabilities", {"target": source}))
+        names = {"export_lineage", "get_finding_value", "profile_data"}
+        assert names <= {t["name"] for t in tools["result"]["tools"]}
+        profile = next(
+            op
+            for op in spec["result"]["structuredContent"]["operations"]
+            if op["operation"] == "profile"
+        )
+        args = {"inputs": profile["inputs"], "paths": [["x"]]}
+        export = call("export_lineage", {"deliveryRef": sent["deliveryRef"]}, 3)
+        check = call(
+            "get_finding_value",
+            {
+                "id": issued["findingRef"],
+                "rev": issued["revision"],
+                "deliveryRef": actual["deliveryRef"],
+            },
+            4,
+        )
+        results = requests(call("profile_data", args), export, check)
+        data, lineage_out, value = [r["result"]["structuredContent"] for r in results]
+        assert data["current"]["fields"][0]["mean"] == "9"
+        assert lineage_out["events"][1]["eventType"] == "COMPLETE"
+        assert value["delivered"] == "verified" and value["outcome"] == "unknown"
+        (viewer,) = requests(listing, token="viewer")
+        assert names.isdisjoint({t["name"] for t in viewer["result"]["tools"]})
+        governance.change(api, right, None)
+        for r in requests(call("profile_data", args), export, check):
+            assert r["result"]["isError"] and source not in str(r)
+
+
+def test_stdio_exports_only_explicitly_registered_destinations(db, tmp_path):
+    from . import test_lineage_export as bound
+
+    archive = tmp_path / "suliu-mcp.pyz"
+    release.mcp_archive(archive)
+    with running_server(db.settings, service_app) as api:
+        _, sent, sink = bound.setup_destination(api)
+        bound.bind(api, sent, sink)
+        listing, original, linked = stdio(
+            api.base_url,
+            [
+                rpc("tools/list", {"_meta": META}),
+                call("export_lineage", {"deliveryRef": sent}, 2),
+                call(
+                    "export_lineage", {"deliveryRef": sent, "output": "destination"}, 3
+                ),
+            ],
+            archive=archive,
+        )
+        tools = {t["name"]: t for t in listing["result"]["tools"]}
+        assert "bind_delivery_destination" not in tools
+        assert "output" in tools["export_lineage"]["inputSchema"]["properties"]
+        assert sink not in str(original) and "sink-7" not in str(original)
+        assert original["result"]["structuredContent"] == bound.export(api, sent)
+        expected = bound.export(api, sent, output="destination")
+        assert linked["result"]["structuredContent"] == expected
+        assert expected["events"][1]["outputs"][0]["name"] == "sink-7"
+
+
 def test_declared_names_and_variants_survive_openapi_component_rename(settings):
     from suliu.service_api import _binding
 
@@ -407,14 +504,18 @@ def test_declared_names_and_variants_survive_openapi_component_rename(settings):
     client.contract = spec
     actions = [
         "catalog",
+        "catalog_search",
+        "catalog_fields",
         "describe",
         "query",
         "search",
         "verify_result",
         "analyze",
         "explore",
+        "profile",
         "verify_delivery",
         "trace",
+        "export_lineage",
         "inspect_work",
         "submit_feedback",
     ]
@@ -431,6 +532,8 @@ def test_declared_names_and_variants_survive_openapi_component_rename(settings):
         assert set(previous) == {
             "get_capabilities",
             "list_catalog_entries",
+            "search_catalog",
+            "list_fields",
             "get_model_revision",
             "query_data",
             "query_published_data",
@@ -438,10 +541,13 @@ def test_declared_names_and_variants_survive_openapi_component_rename(settings):
             "describe_result",
             "search_data",
             "analyze_data",
+            "profile_data",
             "explore_data",
             "get_finding",
+            "get_finding_value",
             "verify_delivery",
             "trace_lineage",
+            "export_lineage",
             "get_task",
             "submit_feedback",
         }
@@ -454,6 +560,8 @@ def test_declared_names_and_variants_survive_openapi_component_rename(settings):
                 "trace",
                 "analyze",
                 "explore",
+                "profileData",
+                "exportLineage",
                 "attachMaterials",
             }:
                 continue

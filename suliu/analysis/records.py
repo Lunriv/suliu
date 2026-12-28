@@ -1,4 +1,4 @@
-"""M05 的持久化边界。原观察只存引用和范围，重判追加，签发另有版次。"""
+"""保存观察引用与范围。每次复核追加判断，正式签发另记版本。"""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -272,6 +272,14 @@ def revision(tx, ref, version=None):
         )
     }
     return Revision(ref, *record, members)
+
+
+def versions(tx, ref, requested):
+    current = revision(tx, ref)
+    selected = (
+        current if current.revision == requested else revision(tx, ref, requested)
+    )
+    return selected, current
 
 
 def create(tx, ctx, core_key):

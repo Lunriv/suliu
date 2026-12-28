@@ -19,9 +19,9 @@ USE = {"domain": "A", "purpose": "use"}
 AUTH = {"Authorization": "Bearer user"}
 
 
-def get(api, path, *, token="user", status=200, domain="A", purpose="use", **params):
+def get(api, route, *, token="user", status=200, domain="A", purpose="use", **params):
     reply = api.get(
-        "/api/v1/" + path,
+        "/api/v1/" + route,
         headers={"Authorization": "Bearer " + token},
         params={"domain": domain, "purpose": purpose, **params},
     )
@@ -444,7 +444,8 @@ def test_cursor_known_value_and_separate_metadata_permission(client, db):
     get(client, "catalog", cursor=first["nextCursor"], purpose="other", status=409)
     assert get(client, "capabilities", token="viewer")["operations"] == []
     assert [o["operation"] for o in get(client, "capabilities")["operations"]] == [
-        "catalog"
+        "catalog",
+        "catalog_search",
     ]
     rev = first["items"][0]["revision"]
     g.grant(client, "revision", rev, {"actions": ["describe_revision"]})

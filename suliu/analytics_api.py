@@ -12,6 +12,7 @@ from pydantic import Field, StrictBool, StrictInt, model_validator
 from . import analytics
 from .analysis.exploration import Adviser
 from .analysis.methods import Method
+from .analysis.profiles import ProfileField, Question
 from .analytics_io import ObservationRequest, Scope, deliver
 from .analytics_results import AnalysisInput
 from .api import accept_json, receipt_check
@@ -108,17 +109,37 @@ class FindingReceipt(Spec):
     issued_at: datetime
 
 
-class FindingResponse(Spec):
-    delivery_ref: UUID
+class FindingVersion(Spec):
     finding_ref: UUID
     revision: int
     current_revision: int
     status: Literal[
         "pending", "active", "historical", "expired", "review_required", "withdrawn"
     ]
+
+
+class FindingResponse(FindingVersion):
+    delivery_ref: UUID
     issued_at: datetime
     valid_until: datetime | None = None
     claims: list[dict[str, Any]]
+
+
+class ValueQuery(Scope):
+    deliveryRef: UUID | None = None
+
+
+type Proof = Literal["verified", "unknown"]
+
+
+class FindingValue(FindingVersion):
+    adopted: bool
+    delivery_ref: UUID | None = None
+    delivered: Proof
+    received: Proof
+    used: Proof
+    outcome: Proof
+    limitations: list[str]
 
 
 class ExploreRequest(Scope, Spec):
@@ -153,6 +174,40 @@ class ExplorationResponse(Spec):
     cost: dict[str, int]
     result: list[dict[str, Any]]
     validation: dict[str, Any] | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
+class ProfileRequest(Scope, Spec):
+    inputs: tuple[AnalysisInput]
+    paths: tuple[Path, ...] | None = Field(default=None, min_length=1)
+    reference: ObservationRequest | None = None
+    minimum_support: StrictInt = Field(default=2, ge=1)
+    max_candidates: StrictInt = Field(default=3, ge=1)
+
+
+class ProfileView(Spec):
+    profile_ref: UUID
+    work_ref: UUID
+    method_version: str
+    reused: bool
+    input: AnalysisInput
+    members: int
+    coverage: Literal["complete", "partial", "unknown"]
+    truncated: bool
+    fields: list[ProfileField]
+
+
+class ProfileResponse(Spec):
+    delivery_ref: UUID | None = None
+    exploration_ref: UUID | None = None
+    state: Literal["observed", "deferred", "stopped"]
+    reason: str
+    reopen: str
+    cost: dict[str, int]
+    work_refs: list[UUID] = Field(default_factory=list)
+    current: ProfileView | None = None
+    reference: ProfileView | None = None
+    questions: list[Question] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
 
 
@@ -249,6 +304,33 @@ def analytics_routes():
             )
 
     @router.post(
+        "/profiles",
+        operation_id="profileData",
+        response_model=ProfileResponse,
+        response_model_exclude_none=True,
+    )
+    def profile_data(request: Request, body: ProfileRequest):
+        """按确定输入获得统计摘要。可与同来源或数据集的同模型切面比较，返回待核问题。"""
+        from .analytics_profiles import profile
+
+        accept_json(request)
+        db, ctx = request.state.db, body.context(request)
+
+        def issue(tx, observations, response, evidence):
+            return deliver(
+                request,
+                tx,
+                ctx,
+                observations,
+                kind="profile",
+                model=ProfileResponse,
+                body=response,
+                evidence=evidence,
+            )
+
+        return profile(db, ctx, body, issue)
+
+    @router.post(
         "/explorations",
         operation_id="explore",
         response_model=ExplorationResponse,
@@ -286,5 +368,24 @@ def analytics_routes():
             with db.transaction() as tx:
                 interrupted(tx, observed, ticket)
             raise
+
+    @router.get(
+        "/findings/{id}/revisions/{rev}/value",
+        operation_id="inspectFindingValue",
+        response_model=FindingValue,
+        response_model_exclude_none=True,
+    )
+    def value(
+        request: Request,
+        id: UUID,
+        rev: Annotated[int, RoutePath(ge=1, le=2**63 - 1)],
+        options: Annotated[ValueQuery, Query()],
+    ):
+        """核查本次采纳与可选的一次发现交付。效果凭据只证明有可查证的反馈。"""
+        accept_json(request)
+        db, ctx = request.state.db, options.context(request)
+        with authorized_transaction(db, ctx) as tx:
+            observed = analytics.Observations(tx, Sources(db, ctx))
+            return analytics.finding_value(observed, id, rev, options.deliveryRef)
 
     return router

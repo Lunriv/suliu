@@ -246,14 +246,14 @@ class ResponseTooLarge(Exception):
     pass
 
 
-def receipt_check(request: Request, model):
+def receipt_check(request: Request, model, *, exclude_none=False):
     """在写入事务内按公开编码核对回执，避免提交成功后再返回超限。"""
     adapter = TypeAdapter(model)
 
     def confirm(value):
         receipt = adapter.validate_python(value, from_attributes=True)
         if (
-            len(adapter.dump_json(receipt, by_alias=True))
+            len(adapter.dump_json(receipt, by_alias=True, exclude_none=exclude_none))
             > request.app.state.settings.max_response_bytes
         ):
             raise ResponseTooLarge
@@ -492,6 +492,7 @@ def create_app(
         reason = str(exc)
         status = {
             "invalid_field_scope": 422,
+            "invalid_destination_mapping": 422,
             "future_instruction": 422,
             "not_narrower": 422,
             "not_found": 404,

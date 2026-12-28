@@ -22,6 +22,16 @@ _TOOLS = {
     "list_catalog_entries": Tool(
         "catalog", "listCatalog", "逐页列举可见目标。用 nextCursor 作为下次 cursor。"
     ),
+    "search_catalog": Tool(
+        "catalog_search",
+        "searchCatalog",
+        "按名称、语义、类型、单位或映射搜索可见元数据。用 description 打开目标，供应按端口区分。",
+    ),
+    "list_fields": Tool(
+        "catalog_fields",
+        "listCatalogFields",
+        "查看已知目标的可见字段。复制 description 中除 operationId 外的参数，供应另带 port 和 selection。",
+    ),
     "get_model_revision": Tool(
         "describe",
         "readRevision",
@@ -56,17 +66,32 @@ _TOOLS = {
         "analyze",
         "复制目标 analyze 的 inputs，按公开方法和路径计算，核对覆盖、证据和限制。",
     ),
+    "profile_data": Tool(
+        "profile",
+        "profileData",
+        "按目标 profile 的 inputs 和 paths 获取画像。可用 reference 比较变化。新画像消耗探索额度，问题仍待验证。",
+    ),
     "explore_data": Tool(
         "explore",
         "explore",
         "按目标 explore 约束发起有预算的主动探索。可能消耗额度并登记证据，不采纳结论。",
     ),
     "get_finding": Tool("analyze", "describeFinding", "读取指定发现修订、证据和限制。"),
+    "get_finding_value": Tool(
+        "analyze",
+        "inspectFindingValue",
+        "按发现编号和修订查采纳决定。另带 deliveryRef 可核对一次交付、签收、使用和效果凭据。缺证保持未知。",
+    ),
     "verify_delivery": Tool(
         "verify_delivery", "verifyDelivery", "按 deliveryRef 查交付依据，不重新取数。"
     ),
     "trace_lineage": Tool(
         "trace", "trace", "按起点正查影响或反查历史依赖。", "lineage"
+    ),
+    "export_lineage": Tool(
+        "export_lineage",
+        "exportLineage",
+        "按 deliveryRef 获取授权血缘。默认输出为本次交付。output=destination 用已登记的目的对象和版本，不证明签收或使用。不会向外发送。",
     ),
     "get_task": Tool("inspect_work", "inspectWork", "查看任务进度及输出引用。"),
     "submit_feedback": Tool(
@@ -235,8 +260,22 @@ def tools(client: Client, feedback: bool, params: dict | None = None):
         if tool.variant in {"search", "result"}:
             values["kind"] = tool.variant
         return client.call(tool.operation, path=path, body=values)
-    if any(isinstance(v, (list, dict)) for v in args.values()):
-        raise SuliuError("invalid_tool_arguments")
+    for key, value in args.items():
+        declared = schema["properties"][key]
+        array = any(
+            option.get("type") == "array"
+            for option in declared.get("anyOf", [declared])
+        )
+        if array:
+            # 空数组会被 urlencode 丢弃，导致有条件的查询退化为全范围查询。
+            if (
+                not isinstance(value, list)
+                or not value
+                or not all(isinstance(part, str) and part for part in value)
+            ):
+                raise SuliuError("invalid_tool_arguments")
+        elif isinstance(value, (list, dict)):
+            raise SuliuError("invalid_tool_arguments")
     if tool.operation == "getCapabilities":
         if "operation" in args and args["operation"] not in actions:
             raise SuliuError("invalid_tool_arguments")

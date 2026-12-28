@@ -82,6 +82,23 @@ def setup(client, db):
     return binding, model, x, base, first, grant
 
 
+def test_catalog_supply_discovery_is_separate_from_direct_access(client, db):
+    _, _, target, _, one, _ = setup(client, db)
+    options = {"kind": "dataset", "token": "owner"}
+    assert get(client, "catalog/search", **options)["items"] == []
+    selected = publish(client, target, one["content"])
+    (hit,) = get(client, "catalog/search", q="v", **options)["items"]
+    assert hit["selection"] == selected["selection"]
+    assert hit["description"]["supply"] and "revision" not in hit
+    assert not get(client, "catalog/search", **options, supply=False)["items"]
+    args = dict(options, target=target, supply=True, port=hit["port"])
+    (column,) = get(client, "catalog/fields", **args, selection=hit["selection"])[
+        "items"
+    ]
+    assert column["path"] == ["v"]
+    get(client, "catalog/fields", **options, target=target, status=404)
+
+
 def allow(api, submission, x):
     return g.grant(
         api,
@@ -547,10 +564,26 @@ def test_mapped_product_isolates_each_port(client, db, monkeypatch):
     r.choose(client, doc["manifest"]["release"])
     local = request(client, product, "product")
     assert [i["port"] for i in local["inputs"]] == ["local"]
+    catalog = get(client, "catalog/search", token="owner", kind="product")
+    assert [hit["port"] for hit in catalog["items"]] == ["local"]
     proof = g.grant(
         client, "revision", rev, {"actions": ["use_mapping"]}, token="owner"
     )["grant"]
     both = request(client, product, "product")
+    catalog = get(client, "catalog/search", token="owner", kind="product")
+    assert {hit["port"] for hit in catalog["items"]} == {"local", "remote"}
+    assert "code" not in str(catalog) and y not in str(catalog)
+    fields = get(
+        client,
+        "catalog/fields",
+        token="owner",
+        kind="product",
+        target=product,
+        supply=True,
+        port="remote",
+    )
+    assert [c["path"] for c in fields["items"]] == [["v"]]
+    assert "code" not in str(fields)
     result = query(client, both, token="owner")
     assert len(result["outputs"]) == 2 and result["outputs"][1]["result"] == [
         {"x1": "v"},
@@ -648,6 +681,17 @@ def test_asset_slots_and_denials_are_atomic(client, db):
     permit(client, asset, "asset")
     consumer(client, asset, model, "asset", ("one", "two"))
     publish(client, asset, first["content"], kind="asset", ports=("one", "two"))
+    ports = get(client, "catalog/search", kind="asset", token="owner")["items"]
+    assert {p["port"] for p in ports} == {"one", "two"}
+    get(
+        client,
+        "catalog/fields",
+        kind="asset",
+        target=asset,
+        supply=True,
+        token="owner",
+        status=422,
+    )
     body = request(client, asset, "asset")
     left, right = body["projection"]
     query(

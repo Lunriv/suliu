@@ -57,6 +57,7 @@ class Session:
     def __init__(self, conn: psycopg.Connection, db: Database):
         self._conn = conn
         self._db = db
+        self.issued_revisions = {}
 
     @property
     def settings(self):

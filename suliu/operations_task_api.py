@@ -1,4 +1,4 @@
-"""U10 受理事务结束后交给进程内工作入口。跨进程续接只需两个引用。"""
+"""提交受理事务后启动进程内任务。跨进程续接使用已保存的任务与运行引用。"""
 
 from datetime import datetime
 from decimal import Decimal
@@ -45,6 +45,82 @@ class RepeatRequest(Timing):
 class WorkLookup(Context):
     action: Action
     workKey: WorkKey
+
+
+class Preview(WorkRequest):
+    action: Literal["maintain"]
+    taskRef: UUID | None = None
+    expectedRun: UUID | None = None
+
+    @model_validator(mode="after")
+    def prior(self):
+        if bool(self.taskRef) != bool(self.expectedRun):
+            raise ValueError("expected_run_required")
+        return self
+
+
+class PreviewInput(BaseModel):
+    role: str
+    ordinal: int
+    dynamic: bool
+    scopeKey: str | None
+    paths: list[list[str]]
+
+
+class PreviewPort(BaseModel):
+    port: str
+    dataset: UUID
+    scopeKey: str | None
+    previous: UUID | None
+    inputs: list[PreviewInput]
+    trackedPartitions: int
+    action: Literal["reuse", "recompute"]
+    reason: Literal[
+        "initial",
+        "unchanged",
+        "changed_calculation",
+        "changed_inputs",
+        "changed_output",
+        "no_reusable_result",
+    ]
+
+
+class MaintenancePlan(BaseModel):
+    ports: list[PreviewPort]
+
+
+class Recompute(Timing):
+    port: Name
+
+
+class HistoryLookup(Context):
+    before: int | None = Field(None, gt=0, le=2**63 - 1)
+    limit: int = Field(20, gt=0)
+
+
+class RunUsage(BaseModel):
+    unit: str
+    reserved: Decimal
+    actual: Decimal
+    pending: int
+
+
+class PastRun(BaseModel):
+    runRef: UUID
+    runNumber: int
+    status: str
+    registeredAt: datetime
+    finishedAt: datetime | None
+    portCount: int
+    confirmed: int
+    reused: int
+    attempts: int
+    usage: list[RunUsage]
+
+
+class HistoryPage(BaseModel):
+    items: list[PastRun]
+    nextBefore: int | None
 
 
 class Resume(Context):
@@ -120,6 +196,34 @@ def _schedule(background, db, ticket):
 
 
 def add_task_routes(router):
+    @router.post("/tasks/maintenance-preview", operation_id="previewMaintenance")
+    def preview(request: Request, body: Preview) -> MaintenancePlan:
+        """按现有授权和当前选择预览各端。结果仅说明依赖和可复用性，不受理、不预留额度。"""
+        return Operations(request.state.db).preview(body.context(request), body)
+
+    @router.get("/tasks/{id}/runs", operation_id="listWorkRuns")
+    def history(
+        request: Request, id: UUID, options: Annotated[HistoryLookup, Query()]
+    ) -> HistoryPage:
+        """按原委托列出每次运行。actual 只含已结算用量，pending 表示未决笔数。"""
+        return Operations(request.state.db).history(
+            options.context(request), id, options.before, options.limit
+        )
+
+    @router.post(
+        "/runs/{id}/recomputations", operation_id="recomputeRun", status_code=202
+    )
+    def recompute(
+        request: Request, id: UUID, body: Recompute, background: BackgroundTasks
+    ) -> Ticket:
+        """以维护端原有输入进行独立全量重算，另计用量，结果须按当前权限领取。"""
+        db = request.state.db
+        ticket = Operations(db).recompute(
+            body.context(request), id, body, receipt_check(request, Ticket)
+        )
+        _schedule(background, db, ticket)
+        return ticket
+
     @router.post(
         "/tasks",
         operation_id="registerWork",
