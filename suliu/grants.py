@@ -1,4 +1,4 @@
-"""U01 在外部登记依据限定的范围内发放、收缩和终止许可。"""
+"""在部署方核准的范围内签发、收窄和终止许可。"""
 
 from collections.abc import Callable
 from dataclasses import dataclass

@@ -1,4 +1,4 @@
-"""U03 与授权范围共用的逻辑目标。实际内容和采用由应用用例在本次事务内固定。"""
+"""数据读取和授权共用的逻辑目标。读取时再在同一事务中确定实际内容和采用记录。"""
 
 from typing import Literal, Self
 from uuid import UUID

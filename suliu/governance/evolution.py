@@ -1,4 +1,4 @@
-"""M06 根据已证依赖判断影响。只说明指定方向的兼容性，不授权迁移。"""
+"""结合实际依赖判断指定方向的兼容性与影响范围。迁移需要另行授权。"""
 
 from dataclasses import dataclass
 from datetime import datetime

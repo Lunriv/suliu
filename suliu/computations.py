@@ -1,4 +1,4 @@
-"""U01 登记、修订和停止新调用。描述资格与调用资格分别决定。"""
+"""管理计算定义的登记、修订和退役。查看定义和执行计算分别授权。"""
 
 from dataclasses import dataclass
 from uuid import UUID

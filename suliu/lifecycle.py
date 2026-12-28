@@ -1,4 +1,4 @@
-"""U07 按授权范围定位、退出并逐项交验。读取资格仍以原禁令为准。"""
+"""按授权范围定位副本、执行退出并核对处置凭据。处置不解除读取禁令。"""
 
 from dataclasses import replace
 from datetime import UTC, datetime

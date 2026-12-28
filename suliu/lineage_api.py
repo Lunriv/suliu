@@ -1,20 +1,20 @@
-"""U07 限权历史查阅与同步停供。"""
+"""按权限追溯血缘和历史交付，处理撤回与影响清查。"""
 
 from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field, StrictInt, model_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
-from . import identities, lifecycle, lineage, lineage_processing
+from . import identities, lifecycle, lineage, lineage_export, lineage_processing
 from .api import ResponseTooLarge, receipt_check
 from .governance.disposition import ExternalProof, LocalProof, Verification
 from .governance.identity import IdentityChange, IdentityResult
 from .governance.impact import Instruction, QualityStart, Scope, Selection, Start
 from .governance.quality import QualitySummary, Stage
 from .model.changes import TimePoint
-from .model.descriptor import Spec
+from .model.descriptor import Name, Path, Spec
 from .model.registry import RetirementDecision
 from .service_api import Context, ServiceError
 from .storage import TimeBasis
@@ -280,6 +280,119 @@ class RelationPage(BaseModel):
     instruction: Instruction | None = None
     blockedScope: Scope | None = None
     unresolved: list[str] | None = None
+
+
+class ExportRequest(Context):
+    """仅原接收方以原用途导出已确认的直接或受管交付。"""
+
+    deliveryRef: UUID
+    output: Literal["delivery", "destination"] = Field(
+        "delivery",
+        description="指定 destination 时只使用原接收方明确登记的去向与版本。",
+    )
+
+
+class DestinationField(Spec):
+    path: Path = Field(description="一次实际交付的输出叶路径")
+    external_path: Path = Field(description="已登记外部对象的原生字段路径")
+
+
+class DestinationRequest(Context):
+    deliveryRef: UUID
+    observationRef: UUID
+    datasetVersion: Name = Field(description="接收端明确给出的外部数据版本标识")
+    fieldMappings: tuple[DestinationField, ...] = Field(min_length=1)
+
+    @field_validator("datasetVersion")
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip():
+            raise ValueError("missing dataset version")
+        return value
+
+
+class BoundDestination(BaseModel):
+    deliveryRef: UUID
+    observationRef: UUID
+    datasetVersion: str
+
+
+class ExternalName(BaseModel):
+    namespace: str
+    name: str
+
+
+class FieldLink(BaseModel):
+    field: str
+    path: tuple[str, ...]
+
+
+class Correspondence(ExternalName):
+    kind: Literal["submission", "content", "delivery"]
+    ref: UUID
+    observationRef: UUID | None = None
+    datasetVersion: str | None = None
+    source: UUID | None = None
+    bindingRevision: int | None = None
+    fields: list[FieldLink]
+
+
+class Transformation(BaseModel):
+    type: Literal["DIRECT", "INDIRECT"]
+    subtype: str
+
+
+class InputField(ExternalName):
+    field: str
+    transformations: list[Transformation]
+
+
+class ColumnDependencies(BaseModel):
+    inputFields: list[InputField]
+
+
+class ColumnLineage(BaseModel):
+    producer: str = Field(alias="_producer")
+    schemaURL: str = Field(alias="_schemaURL")
+    fields: dict[str, ColumnDependencies]
+    dataset: list[InputField]
+
+
+class DatasetVersion(BaseModel):
+    producer: str = Field(alias="_producer")
+    schemaURL: str = Field(alias="_schemaURL")
+    datasetVersion: str
+
+
+class OutputFacets(BaseModel):
+    columnLineage: ColumnLineage
+    version: DatasetVersion | None = None
+
+
+class LineageOutput(ExternalName):
+    facets: OutputFacets
+
+
+class Run(BaseModel):
+    runId: UUID
+
+
+class RunEvent(BaseModel):
+    eventType: Literal["START", "COMPLETE"]
+    eventTime: datetime
+    schemaURL: str
+    producer: str
+    run: Run
+    job: ExternalName
+    inputs: list[ExternalName]
+    outputs: list[LineageOutput]
+
+
+class LineageExport(BaseModel):
+    deliveryRef: UUID
+    coverage: Literal["complete", "partial"]
+    events: tuple[RunEvent, RunEvent]
+    correspondence: list[Correspondence]
 
 
 class WithdrawalRequest(Context):
@@ -775,6 +888,37 @@ def _limit(db, limit):
 
 def lineage_routes() -> APIRouter:
     router = APIRouter(responses={"default": {"model": ServiceError}})
+
+    @router.post(
+        "/delivery-destinations",
+        operation_id="bindDeliveryDestination",
+        status_code=201,
+        response_model=BoundDestination,
+    )
+    def bind_destination(request: Request, body: DestinationRequest):
+        """原接收方将本次输出逐叶对应到一份外部结构观察与明确版本。此操作不代表签收或使用。"""
+        return lineage_export.bind_destination(
+            request.state.db,
+            body.context(request),
+            body,
+            receipt_check(request, BoundDestination),
+        )
+
+    @router.post(
+        "/lineage-exports",
+        operation_id="exportLineage",
+        response_model=LineageExport,
+        response_model_exclude_none=True,
+    )
+    def export_lineage(request: Request, body: ExportRequest):
+        """单向导出已确认交付的 OpenLineage 事件。需 export_lineage、trace、当前查证和字段使用资格。correspondence 仅供本地对应。"""
+        return lineage_export.export(
+            request.state.db,
+            body.context(request),
+            body.deliveryRef,
+            receipt_check(request, LineageExport, exclude_none=True),
+            output=body.output,
+        )
 
     @router.post(
         "/identity-links",

@@ -435,6 +435,10 @@ def test_upgrade_0013_adopted_evidence(client, db, legacy_db, tmp_path):
         "0035_feedback.sql",
         "0036_metered_execution.sql",
         "0037_affected_outputs.sql",
+        "0038_schema_observation.sql",
+        "0039_binding_observation.sql",
+        "0040_source_progress.sql",
+        "0041_delivery_destination.sql",
     ]
     assert not upgrade(legacy_db)
     settings = db.settings.model_copy(

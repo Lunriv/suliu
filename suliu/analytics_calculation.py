@@ -1,4 +1,4 @@
-"""U09 的确定判断作为一次性结构化输入。原观察仍是披露、撤回和追溯的依据。"""
+"""把已确认的判断作为一次性计算输入，保留原始观察对披露和撤回的约束。"""
 
 from decimal import Decimal
 from fractions import Fraction

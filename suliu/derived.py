@@ -1,4 +1,4 @@
-"""U02 将确定计算输出编入数据集。采用身份与生产端、物理表示相互独立。"""
+"""将已确定的计算输出编入数据集，独立记录采用决定、原输出和物理表示。"""
 
 from dataclasses import asdict, dataclass, replace
 from uuid import UUID
@@ -21,7 +21,7 @@ from .governance.records import (
 )
 from .handoffs import Permit
 from .model.comparison import Operation, assess_contract
-from .model.registry import admit_new_use, resolve_model
+from .model.registry import admit_new_use, check_new_use, resolve_model
 from .model.validation import validate_shape
 from .storage import ReadError
 
@@ -53,13 +53,48 @@ def assess(tx, ctx, descriptor, members, coverage, rule, now):
     return plan.finish(marks, complete=coverage == "complete")
 
 
-def destination(tx, ctx, target, *, action="adopt"):
-    domain = ingestion.domain_of(ctx)
-    dataset = storage.dataset(tx, domain, target.dataset, change=True)
+def destination(tx, ctx, target, *, action="adopt", lock=True):
+    dataset = storage.dataset(tx, ingestion.domain_of(ctx), target.dataset, change=lock)
+    dest = _resolve_destination(
+        tx, ctx, target, dataset, storage.heads(tx, dataset.id), action
+    )
+    _, _, _, model, _, use, authority = dest
+    admit_new_use(tx, "adoption", model.revision)
+    recheck(tx, ctx, use, authority, (model.revision, model.definition_id))
+    return dest
+
+
+def preview_destinations(tx, ctx, call):
+    """预览同一快照下的目标与结构。逐端核权，不抢占写入资格或预判成员质量。"""
+    datasets_by_id = {}
+    heads = {}
+    revisions = set()
+    for take in call.request.outputs:
+        target = take.adopt
+        ref = target.dataset
+        if ref not in datasets_by_id:
+            datasets_by_id[ref] = (
+                storage.dataset(tx, ingestion.domain_of(ctx), ref),
+                storage.heads(tx, ref),
+            )
+        _, _, head, model, *_ = _resolve_destination(
+            tx, ctx, target, *datasets_by_id[ref], "adopt"
+        )
+        export = call.bound.route.exports[take.key]
+        model_fit(call.bound.steps[export.source].descriptor, model.descriptor)
+        heads[take.key] = head
+        revisions.add(model.revision)
+    check_new_use(tx, "adoption", list(revisions))
+    return heads
+
+
+def _resolve_destination(tx, ctx, target, dataset, heads, action):
     scope = target.scope_key or ""
-    current = storage.heads(tx, dataset.id).get(scope)
+    current = heads.get(scope)
     model = resolve_model(
-        tx, domain, revision=current.model if current else dataset.model_revision
+        tx,
+        ingestion.domain_of(ctx),
+        revision=current.model if current else dataset.model_revision,
     )
     rules = datasets.Requirements.model_validate(dataset.rules)
     use = Use(
@@ -77,8 +112,6 @@ def destination(tx, ctx, target, *, action="adopt"):
         raise ReadError("requirement_conflict")
     if target.previous != (current.selection if current else None):
         raise ReadError("selection_conflict")
-    admit_new_use(tx, "adoption", model.revision)
-    recheck(tx, ctx, use, authority, parents)
     return dataset, scope, current, model, rules, use, authority
 
 

@@ -1,0 +1,37 @@
+const assert = require("node:assert/strict");
+const session = require("./session.cjs");
+
+session(async ({ issued, delivery, page, click, sent, text, fill, field, choose, layouts, receipts }) => {
+  const path = "findings/" + issued.findingRef + "/revisions/" + issued.revision;
+  await click("检索与分析");
+  await click("正式发现");
+  assert.equal(await page.getByRole("button", { name: "数据画像", exact: true }).count(), 0);
+  await choose("发现操作", "read");
+  await fill("发现引用", issued.findingRef);
+  await fill("查阅版号", String(issued.revision));
+  const fresh = await sent("查阅发现", path);
+  await click("核查本版后续证据");
+  const ref = field("实际交付引用（可选）");
+  assert.equal(await ref.inputValue(), fresh.deliveryRef);
+  assert.notEqual(fresh.deliveryRef, delivery);
+  const inspect = () => sent("核查使用与效果", path + "/value");
+  const evidence = page.locator(".facts dd");
+  receipts.another = await inspect();
+  await text(fresh.deliveryRef).first().waitFor();
+  assert.deepEqual(await evidence.allTextContents(), ["已核实", "未知", "未知", "未知"]);
+  const outcome = text("已核实效果材料，无法据此判断效果是否为正。");
+  assert.equal(await outcome.count(), 0);
+  await ref.fill(delivery);
+  assert.equal(await evidence.count(), 0);
+  receipts.observed = await inspect();
+  await text(delivery).first().waitFor();
+  assert.deepEqual(await evidence.allTextContents(), Array(4).fill("已核实"));
+  await text("不能据此推断因果").waitFor();
+  await outcome.waitFor();
+  await layouts("finding-value");
+  await ref.fill("");
+  receipts.adoption = await inspect();
+  await page.getByText("未指定实际交付", { exact: false }).waitFor();
+  assert.deepEqual(await evidence.allTextContents(), Array(4).fill("未知"));
+  assert.equal(await outcome.count(), 0);
+});

@@ -1,4 +1,4 @@
-"""U04 独立产物。正文由 M03 持有，生产与复用按实际端解释，领取与查证分开。"""
+"""管理计算结果的留存、复用和领取。存储层保存正文，各输出分别核验。"""
 
 from dataclasses import dataclass, replace
 from uuid import uuid4
@@ -237,13 +237,18 @@ def _result_scope(descriptor, permissions):
     return descriptor
 
 
+def identify_result(tx, ctx, ref):
+    """同一事务后续仍需按投影核权并核实生产链，定位本身不准许领取。"""
+    saved = production.result(tx, ingestion.domain_of(ctx), ref)
+    authority = _authority(tx, ctx, saved, _use(ref, "discover"))
+    return saved, authority.permissions
+
+
 def discover(tx, db, ctx, ref):
     from .service.description import published
 
-    saved = production.result(tx, ingestion.domain_of(ctx), ref)
-    authority = _authority(tx, ctx, saved, _use(ref, "discover"))
+    saved, p = identify_result(tx, ctx, ref)
     verify_origin(tx, db, ctx, saved)
-    p = authority.permissions
     # 先按原产物的覆盖与数量核对读取范围，再向接收方说明其获准切面。
     if p.recipient == ctx.identity.response_recipient:
         scope = storage.ReadScope(
@@ -372,7 +377,8 @@ class ResultInput(Opened):
             },
             "dependencies": sorted(self.prior.decision.dependencies),
         }
-        return Consumed(self, [part], read.members, read.positions, None)
+        rows = read.members if isinstance(read, storage.ReadResult) else []
+        return Consumed(self, [part], rows, read.positions, None)
 
     def approve(self, tx, read):
         prior = self.prior

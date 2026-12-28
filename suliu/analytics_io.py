@@ -1,4 +1,4 @@
-"""U03 的固定输入与 U06 的交接。分析、探索和检索不持有独立的读取凭据。"""
+"""分析、探索与检索共用查询的输入绑定、授权和交付机制。"""
 
 from dataclasses import asdict, dataclass, replace
 from functools import cached_property
@@ -15,9 +15,9 @@ from .access import Projection
 from .analysis import records
 from .analysis.methods import identity_values, is_measure
 from .api import ResponseTooLarge, UseRequest, bind_delivery
-from .computation.plan import CalculationError, Output, Plan, Result
+from .computation.plan import CalculationError, Output, Plan, ResultBasis
 from .governance.policy import Target, Use
-from .governance.records import Denied, decide_use, require
+from .governance.records import decide_use, require
 from .model.descriptor import Path, Spec
 from .model.targets import Content, Current, Reference
 from .model.validation import Predicate
@@ -159,33 +159,40 @@ def prepare(
     item: ObservationRequest,
     fields: dict[str, Path],
     predicate: Predicate | None = None,
+    *,
+    identified=None,
 ) -> Prepared:
     plan = Plan(
         outputs=tuple(Output(key=key, path=path) for key, path in fields.items()),
         predicate=predicate,
     )
     fixed, prior = sources.prepare_in(
-        tx, item.address, plan, sources.ctx.identity.response_recipient, item.revision
-    )
-    # 结果包含方法和路径含义。只允许在当前可见且可投影的字段上解释。
-    ancestors = (
-        prior.processing.ancestors
-        if prior.processing
-        else (
-            fixed.source,
-            fixed.model.contract_revision,
-            fixed.model.revision,
-            fixed.model.definition_id,
-        )
-    )
-    current = decide_use(
         tx,
-        sources.ctx,
-        replace(prior.use, action="describe", recipient=None, predicate=None),
-        ancestors=ancestors,
+        item.address,
+        plan,
+        sources.ctx.identity.response_recipient,
+        item.revision,
+        identified=identified,
     )
-    if not current.permissions.describe.issuperset(prior.use.fields):
-        raise Denied(prior.use, "description_required", prior.decision.grant_id)
+    # 投影裁定已经按本次成员和祖先限制裁剪说明权。交付时再按实际读取范围复核。
+    if not prior.decision.permissions.describe.issuperset(prior.use.fields):
+        # 拒绝时由治理模块定位实际生效的禁令，保留审计依据与可见边界。
+        ancestors = (
+            prior.processing.ancestors
+            if prior.processing
+            else (
+                fixed.source,
+                fixed.model.contract_revision,
+                fixed.model.revision,
+                fixed.model.definition_id,
+            )
+        )
+        decide_use(
+            tx,
+            sources.ctx,
+            replace(prior.use, action="describe", recipient=None, predicate=None),
+            ancestors=ancestors,
+        )
     return Prepared(_pin(item, fixed), fixed, plan, prior)
 
 
@@ -206,7 +213,7 @@ class Origin:
 @dataclass(frozen=True)
 class Observation:
     item: ObservationRequest
-    result: Result
+    result: ResultBasis
     prior: Projection
 
     @property

@@ -1,4 +1,4 @@
-"""在 M03 提供的单一逻辑输入上绑定并执行 PostgreSQL 计划。"""
+"""为存储层提供的单个逻辑输入绑定并执行 PostgreSQL 计划。"""
 
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -20,7 +20,7 @@ def _outcomes(test, eligibility):
 
 
 def observe_values(tx: Session, descriptor, members, test, eligibility):
-    """02.2 已核准的在内存中的合并成员复用相同的 SQL 类型与三值语义。"""
+    """内存合并后的成员沿用已核准输入的 SQL 类型和三值逻辑。"""
     params = {"members": Jsonb(members)}
     columns = [
         sql.SQL("position"),
@@ -79,7 +79,7 @@ def plan_evaluation(bound: Bound, fixed: storage.FixedSlice, max_members: int) -
         raise storage.ReadError("input_limit")
     if bound.plan.require_complete and fixed.coverage != "complete":
         raise CalculationError("incomplete_input")
-    # 延续 P1 的投影及消重宽度上限。
+    # 消重会为每个输出增加辅助列，计算投影宽度时需一并计入。
     width = len(bound.plan.outputs) * (3 if bound.plan.distinct else 1) + 1
     if max(width, len(set(bound.plan.projections + bound.plan.expressions)) + 1) > 1664:
         raise CalculationError("unsupported_width")

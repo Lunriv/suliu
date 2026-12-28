@@ -1,4 +1,4 @@
-"""M06 按阶段和用途选择已签规则。按候选中的逻辑出现计数，来源差额独立列示。"""
+"""按阶段和用途选择已签发的质量规则。分母按候选中的逻辑出现次数计算，来源差额单列。"""
 
 from collections import Counter
 from dataclasses import dataclass
@@ -408,7 +408,7 @@ def assess_quality(
             for mark, indices in obs["exceptions"].items():
                 before.update(dict.fromkeys(indices, mark))
         else:
-            # 04.1 汇总只有在全体同类时才可逐项定位。
+            # 仅当所有成员的判定相同时，才能从汇总还原逐项结果。
             for mark in ("passed", "failed", "unknown"):
                 if obs[mark] == prior.count:
                     before = dict.fromkeys(range(prior.count), mark)

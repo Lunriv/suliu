@@ -73,7 +73,7 @@ class Feature:
     kind: str
 
 
-def features(descriptor, allowed, requested) -> list[Feature]:
+def features(descriptor, allowed, requested, *, profile=False) -> list[Feature]:
     """不从字段名猜语义。编号、未说明含义的数值、未显式指定的原文不作度量。"""
     chosen = set(requested) if requested else None
     options = []
@@ -84,12 +84,11 @@ def features(descriptor, allowed, requested) -> list[Feature]:
             spec = field.value
             if isinstance(spec, Record):
                 visit(spec.fields, path)
-            elif (
-                path in allowed
-                and path not in descriptor.key
-                and (not chosen or path in chosen)
-            ):
-                if is_measure(spec):
+            elif path in allowed and (not chosen or path in chosen):
+                if path in descriptor.key:
+                    if profile:
+                        options.append(Feature(path, "presence"))
+                elif is_measure(spec):
                     options.append(Feature(path, "measure"))
                 elif spec.type in ("enum", "boolean"):
                     options.append(Feature(path, "category"))
@@ -101,6 +100,8 @@ def features(descriptor, allowed, requested) -> list[Feature]:
                     and not isinstance(spec.items, Record)
                 ):
                     options.append(Feature(path, "length"))
+                elif profile and spec.type not in ("text", "array"):
+                    options.append(Feature(path, "presence"))
 
     visit(descriptor.fields)
     return options
@@ -117,7 +118,7 @@ class Candidate:
         return {"path": list(self.feature.path), **self.detail}
 
 
-def _values(result, column, feature):
+def feature_values(result, column, feature):
     spec = result.descriptor.fields[column].value
     for row in result.read.members:
         value = row.get(column)
@@ -314,11 +315,11 @@ def propose(columns, current, previous, minimum, maximum, identity=None):
         ((name, f) for name, f in columns.items() if f.kind == "category"), None
     )
     if group and previous:
-        categories = list(_values(current, *group))
-        old_categories = list(_values(previous, *group))
+        categories = list(feature_values(current, *group))
+        old_categories = list(feature_values(previous, *group))
     for name, feature in columns.items():
-        observed = list(_values(current, name, feature))
-        prior = list(_values(previous, name, feature)) if previous else None
+        observed = list(feature_values(current, name, feature))
+        prior = list(feature_values(previous, name, feature)) if previous else None
         if short := _insufficient(feature, observed, prior, minimum):
             candidates.append(short)
             continue

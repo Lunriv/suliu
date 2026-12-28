@@ -18,7 +18,7 @@ from ..model.descriptor import (
     leaf_paths,
 )
 from ..model.validation import Predicate
-from ..storage import FixedSlice, ReadResult, SourceSlice, segments
+from ..storage import FixedSlice, ReadBasis, ReadResult, SourceSlice, segments
 
 MAX_ADDITION_PRECISION = 1000
 MAX_DISTINCT_SCALE = 16383
@@ -91,9 +91,25 @@ class Bound:
 
 
 @dataclass(frozen=True)
-class Result:
+class ResultBasis:
     bound: Bound
     descriptor: DataDescriptor
+    read: ReadBasis
+
+    def source_dependencies(self):
+        """按段保留输入资格依赖。不同来源的隐藏条件不能相互传播。"""
+        values = self.bound.value_paths | self.bound.operands
+        for logical, part in segments(self.read.slice):
+            paths = values | {c.path for c in part.scope.conditions}
+            if not part.contributors:
+                yield logical, part, paths
+            else:
+                for src in part.contributors:
+                    yield logical, src, frozenset(src.paths(paths))
+
+
+@dataclass(frozen=True)
+class Result(ResultBasis):
     read: ReadResult
 
     @property
@@ -121,17 +137,6 @@ class Result:
             update={"coverage": self.descriptor.coverage}
         )
         return Result(bound, descriptor, read)
-
-    def source_dependencies(self):
-        """按段保留输入资格依赖。不同来源的隐藏条件不能相互传播。"""
-        values = self.bound.value_paths | self.bound.operands
-        for logical, part in segments(self.read.slice):
-            paths = values | {c.path for c in part.scope.conditions}
-            if not part.contributors:
-                yield logical, part, paths
-            else:
-                for src in part.contributors:
-                    yield logical, src, frozenset(src.paths(paths))
 
 
 def _field(model: DataDescriptor, path: Path) -> FieldSpec:

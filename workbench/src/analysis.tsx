@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { type Client, type Path, coverage, pathName } from "./api";
 import { type Scalar } from "./calculation";
 import { Choice, List, PathInput, Paths, ScalarInput, Text, Toggle, type Options } from "./controls";
 import { Box, Facts, Operation, PickOne, type Request } from "./forms";
 import { type FindingInput, FindingCalculation } from "./finding";
+import { canProfile, FixedQuestion, profile, ProfileComparison, SelectedVersions,
+  type FollowUp, type Profile, type ProfileEntry } from "./profile";
 import { ReportTable } from "./records";
 import { Delivery, type WorkspaceProps } from "./results";
 import { Search, SearchSpace, useObservation } from "./search";
@@ -48,6 +50,12 @@ const messages: Options = {
   equal_centers: "中心一致", direction_persists: "排除极端值后方向保持", direction_not_robust: "方向不稳健",
   insufficient_after_exclusion: "排除后样本不足", denominator_change: "分母变化", equal_denominators: "分母一致",
   opposite_group_movements: "分组变化方向相反", totals_reconciled: "合计已核平", window_closure_unproven: "时间窗口完整性待核",
+  no_eligible_fields: "当前没有适用字段", eligible_definition: "出现可用的字段定义",
+  work_pending: "已有同范围的工作尚未结算", usage_reconciled: "完成用量核对",
+  fixed_measurement: "此项观察已固定", different_question: "改用其他问题",
+  materialized_slice_required: "需先固定实际内容", retained_result: "改用已保留的结果",
+  no_verified_feedback: "暂无核实的回传证据", no_delivery_selected: "未指定实际交付",
+  judgment_not_supplied: "未交付全部必要判断", delivery_unconfirmed: "交付范围未确认",
 };
 const message = (name: string) => Object.hasOwn(messages, name) ? messages[name] : name;
 
@@ -204,19 +212,54 @@ type Finding = {
   deliveryRef?: string; findingRef: string; revision: number; issuedAt: string; validUntil?: string;
   decision?: string; currentRevision?: number; status?: string; claims?: Claim[];
 };
+const stages = { delivered: "实际交付", received: "签收", used: "使用", outcome: "效果回传" };
+type FindingValue = {
+  findingRef: string; revision: number; currentRevision: number; status: string; adopted: boolean;
+  deliveryRef?: string; limitations: string[];
+} & Record<keyof typeof stages, "verified" | "unknown">;
+const inspectValue = ["analyze", "inspectFindingValue"] as const;
+
 const blank = (): Claim => ({ claimRef: "", assessmentRef: "", required: true });
 function Findings({ api, verify }: WorkspaceProps) {
   const choices: Options = {};
   if (api.permits(["analyze", "describeFinding"])) choices.read = "查阅发现";
+  if (api.permits(inspectValue)) choices.value = "核查使用与效果";
   if (api.has("analyze") && api.permits(["adopt_finding", "createFinding"])) choices.create = "采纳发现";
   if (api.permits(["adopt_finding", "reviseFinding"])) {
     if (api.has("analyze")) choices.revise = "修订发现";
     choices.withdraw = "撤销发现";
   }
   const [mode, setMode] = useState(Object.keys(choices)[0]);
+  const [tracking, setTracking] = useState<Pick<Finding, "findingRef" | "revision" | "deliveryRef">>();
   const [claims, setClaims] = useState<Claim[]>([blank()]);
   const read = mode === "read";
   const withdraw = mode === "withdraw";
+  const selector = <Choice title="发现操作" options={choices} value={mode}
+    onChange={(next) => { setTracking(undefined); setMode(next); }} />;
+  if (mode === "value") return <Operation<FindingValue> key={mode} api={api} button={choices.value}
+    request={(f) => ({ action: inspectValue, path: { id: f.text("ref"), rev: f.text("rev") },
+      args: { deliveryRef: f.maybe("delivery") } })}
+    result={(data) => <section className="panel">
+      <h2>第 {data.revision} 版 <Count>{message(data.status)}</Count></h2>
+      <p>本版决定 · {data.adopted ? "采纳" : "撤销"}　当前为第 {data.currentRevision} 版</p>
+      <Ref name="发现引用" value={data.findingRef} />
+      {data.deliveryRef && <Delivery api={api} verify={verify} id={data.deliveryRef} name="核查的交付引用" />}
+      <dl className="facts verification">
+        {(Object.keys(stages) as (keyof typeof stages)[]).map((key) => <div key={key}>
+          <dt>{stages[key]}</dt><dd>{data[key] === "verified" ? "已核实" : "未知"}</dd>
+        </div>)}
+      </dl>
+      {data.outcome === "verified" && <p>已核实效果材料，无法据此判断效果是否为正。</p>}
+      <small>{data.limitations.map(message).join(" · ")}</small>
+    </section>}>
+    {selector}
+    <div className="fields">
+      <Box name="ref" title="发现引用" value={tracking?.findingRef} />
+      <Box name="rev" title="核查版号" min={1} value={tracking?.revision} />
+    </div>
+    <Box name="delivery" title="实际交付引用（可选）" optional value={tracking?.deliveryRef} />
+    <small>留空只查本版采纳与当前状态。指定交付时，签收、使用与效果分别核实，仅限这一笔。</small>
+  </Operation>;
   return <Operation<Finding> api={api} key={mode} once={!read} danger={withdraw} button={choices[mode]} watch={claims}
     request={(f): Request => {
       const id = f.text("ref");
@@ -232,6 +275,13 @@ function Findings({ api, verify }: WorkspaceProps) {
       <Ref name="发现引用" value={data.findingRef} />
       <p>签发于 {data.issuedAt}{data.validUntil && " · 有效期至 " + data.validUntil}</p>
       {data.deliveryRef && <Delivery api={api} verify={verify} id={data.deliveryRef} name="查阅发现的交付引用" />}
+      {choices.value && <div><button type="button" onClick={() => {
+        const { findingRef, revision, deliveryRef } = data;
+        setTracking({ findingRef, revision, deliveryRef });
+        setMode("value");
+      }}>
+        核查本版后续证据
+      </button></div>}
       {data.claims?.map((c) => <div key={c.claimRef}>
         <strong>{c.required ? "必要主张" : "补充主张"}</strong>
         <Judgment data={{ ...c, ...c.judgment }} />
@@ -240,7 +290,7 @@ function Findings({ api, verify }: WorkspaceProps) {
       </div>)}
       <Raw title="采纳依据" data={data} />
     </section>}>
-    <Choice title="发现操作" options={choices} value={mode} onChange={setMode} />
+    {selector}
     {mode !== "create" && <div className="fields">
       <Box name="ref" title="发现引用" /><Box name="rev" title={read ? "查阅版号" : "预期前版"} min={1} />
     </div>}
@@ -259,13 +309,73 @@ function Findings({ api, verify }: WorkspaceProps) {
   </Operation>;
 }
 
+function ExplorationLimits() {
+  return <div className="fields">
+    <Box name="support" title="最少有效观测" min={1} value={2} />
+    <Box name="max" title="最多候选" min={1} value={3} />
+  </div>;
+}
+
+function Profiles({ api, verify, follow, entry, reset }: WorkspaceProps & {
+  follow: (next: FollowUp) => void; entry?: ProfileEntry; reset: () => void;
+}) {
+  const source = useObservation(api, "画像对象", true);
+  const prior = useObservation(api, "对照切面");
+  const [paths, setPaths] = useState<Path[]>([]);
+  const [compare, setCompare] = useState(false);
+  useLayoutEffect(() => {
+    setPaths((previous) => previous.length ? [] : previous);
+    setCompare(false);
+  }, [source.value.target.kind, source.value.target.ref]);
+  const retained = source.value.target.kind === "result";
+  const reference = compare && !retained;
+  const rules = entry ? { paths: [...entry.defaults, ...entry.explicitPaths], explicitPaths: entry.explicitPaths }
+    : source.spec?.operations.find((op) => op.operation === "profile")?.constraints;
+  const selected = paths.length ? paths : entry?.defaults;
+  const unavailable = (source.spec && !api.permits(profile, source.spec)) ||
+    (reference && prior.spec && !api.permits(profile, prior.spec));
+  return <Operation<Profile> api={api} button="生成画像" watch={[source.value, prior.value, paths]}
+    disabled={unavailable || selected?.length === 0}
+    request={(f) => ({ action: profile, args: {
+      inputs: [entry?.current ?? source.resolve()], paths: selected,
+      reference: entry?.reference ?? (reference ? prior.resolve() : undefined),
+      minimumSupport: f.int("support"), maxCandidates: f.int("max"),
+    } })}
+    result={(data) => <section className="panel">
+      <h2>数据画像 · {message(data.state)} {data.current && <Count>{data.questions.length} 个待核问题</Count>}</h2>
+      {data.state !== "observed" && <p>{message(data.reason)}。{message(data.reopen)}后可重试。</p>}
+      <Facts values={data.cost} labels={facts} />
+      {data.explorationRef && <Ref name="探索引用" value={data.explorationRef} />}
+      {!!data.workRefs.length && <details>
+        <summary>本次新增计量 · {data.workRefs.length} 项</summary>
+        {data.workRefs.map((id) => <Ref name="计量工作" key={id} value={id} />)}
+      </details>}
+      {!!data.limitations.length && <p>{data.limitations.map(message).join(" · ")}</p>}
+      {data.deliveryRef && <Delivery api={api} verify={verify} id={data.deliveryRef} />}
+      <ProfileComparison data={data} follow={follow} />
+      <Raw title="画像依据与统计原文" data={data} />
+    </section>}>
+    {entry ? <SelectedVersions data={entry} reset={reset} /> : source.editor}
+    <Paths title="画像字段" paths={rules?.paths} value={paths} onChange={setPaths} />
+    <small>{entry ? "留空时仅使用两端共同开放的默认字段。" : "留空时由平台选取适用字段。"}文本和数组长度须明确指定。
+      {!!rules?.explicitPaths?.length && "可测长度 · " + rules.explicitPaths.map(pathName).join("、")}</small>
+    {selected?.length === 0 && <p>当前仅有长度字段，请先选择画像字段。</p>}
+    {!entry && (retained ? <p>确定结果只支持本次画像。</p> :
+      <Toggle title="与另一切面对照" value={compare} onChange={setCompare} />)}
+    {reference && prior.editor}
+    {unavailable && <p className="warning">输入说明未开放画像，请核对对象与当前范围。</p>}
+    <ExplorationLimits />
+    <small>画像与主动探索共用预算。问题需要另行核实。</small>
+  </Operation>;
+}
+
 type Exploration = {
   state: string; reason: string; reopen: string; cost: Record<string, number>;
   explorationRef?: string; workRef?: string; deliveryRef?: string; limitations: string[];
   result: (Record<string, unknown> & { path: Path; kind: string; reason: string; alternative?: string; check?: string })[];
   validation?: Decision;
 };
-function ExplorationPanel({ api, verify }: WorkspaceProps) {
+function ExplorationPanel({ api, verify, question, reset }: WorkspaceProps & { question?: FollowUp; reset: () => void }) {
   const source = useObservation(api, "探索对象");
   const prior = useObservation(api, "对照切面");
   const held = useObservation(api, "留出材料");
@@ -274,9 +384,10 @@ function ExplorationPanel({ api, verify }: WorkspaceProps) {
   const [reference, setReference] = useState(false);
   const [confirm, setConfirm] = useState(false);
   return <Operation<Exploration> api={api} button={check ? "按主张重审" : "开始探索"} watch={[source.value, prior.value, held.value, paths]}
-    request={(f) => ({ action: "explore", args: { inputs: [source.resolve()],
+    request={(f) => ({ action: "explore", args: { inputs: [question?.current ?? source.resolve()],
       ...(check ? { claimRef: f.text("claim") } : {
-        paths: paths.length ? paths : undefined, reference: reference ? prior.resolve() : undefined,
+        paths: question ? [question.path] : paths.length ? paths : undefined,
+        reference: question?.reference ?? (reference ? prior.resolve() : undefined),
         confirmation: confirm ? held.resolve() : undefined, minimumSupport: f.int("support"), maxCandidates: f.int("max"),
       }),
     } })}
@@ -297,15 +408,14 @@ function ExplorationPanel({ api, verify }: WorkspaceProps) {
       {data.deliveryRef && <Delivery api={api} verify={verify} id={data.deliveryRef} />}
       <Raw title="探索依据与当前缺口" data={data} />
     </section>}>
-    {source.editor}
-    <Toggle title="重审已有主张" value={check} onChange={setCheck} />
+    {question ? <FixedQuestion data={question} reset={reset} /> : <>
+      {source.editor}
+      <Toggle title="重审已有主张" value={check} onChange={setCheck} />
+    </>}
     {check ? <Box name="claim" title="主张引用" /> : <>
-      <Paths title="探索字段" paths={source.paths} value={paths} onChange={setPaths} />
-      <div className="fields">
-        <Box name="support" title="最少有效观测" min={1} value={2} />
-        <Box name="max" title="最多候选" min={1} value={3} />
-      </div>
-      <Toggle title="与另一切面对照" value={reference} onChange={setReference} />
+      {!question && <Paths title="探索字段" paths={source.paths} value={paths} onChange={setPaths} />}
+      <ExplorationLimits />
+      {!question && <Toggle title="与另一切面对照" value={reference} onChange={setReference} />}
       {reference && prior.editor}
       <Toggle title="指定独立核验材料" value={confirm} onChange={setConfirm} />
       {confirm && held.editor}
@@ -318,25 +428,34 @@ function choices(api: Client) {
   return [
     ...(api.permits(["search", "query"], api.root, "search") ? ["检索"] : []),
     ...(api.permits(["analyze", "analyze"]) ? ["统计分析"] : []),
+    ...(canProfile(api) ? ["数据画像"] : []),
     ...(api.permits(["analyze", "assessClaim"]) ? ["判断复核"] : []),
     ...(api.has("analyze") && api.permits("explore") ? ["主动探索"] : []),
-    ...(api.has("adopt_finding") || api.permits(["analyze", "describeFinding"]) ? ["正式发现"] : []),
+    ...(api.has("adopt_finding") || api.permits(["analyze", "describeFinding"]) || api.permits(inspectValue) ? ["正式发现"] : []),
     ...(api.permits("register_search_space") ? ["向量空间"] : []),
   ];
 }
 
 export const canAnalyze = (api: Client) => choices(api).length > 0;
-export function Analysis(props: WorkspaceProps) {
+export function Analysis({ initial, ...props }: WorkspaceProps & { initial?: ProfileEntry }) {
   const tabs = choices(props.api);
-  const [tab, setTab] = useState(tabs[0]);
+  const [tab, setTab] = useState(initial ? "数据画像" : tabs[0]);
+  const [entry, setEntry] = useState<FollowUp | ProfileEntry | undefined>(initial);
+  const reset = () => setEntry(undefined);
+  const question = entry && "profileRef" in entry ? entry : undefined;
   if (!tabs.length) return <Empty>当前范围没有可用操作。</Empty>;
   return <div className="stack studio">
-    {tabs.length > 1 && <Tabs choices={tabs} active={tab} select={setTab} />}
+    {tabs.length > 1 && <Tabs choices={tabs} active={tab} select={(name) => {
+      if (name !== tab) reset();
+      setTab(name);
+    }} />}
     {tab === "检索" && <Search {...props} />}
     {tab === "向量空间" && <SearchSpace api={props.api} />}
     {tab === "统计分析" && <Analyze {...props} />}
+    {tab === "数据画像" && <Profiles {...props} entry={entry && "defaults" in entry ? entry : undefined}
+      key={entry ? "fixed" : "manual"} reset={reset} follow={(next) => { setEntry(next); setTab("主动探索"); }} />}
     {tab === "判断复核" && <Recheck {...props} />}
     {tab === "正式发现" && <Findings {...props} />}
-    {tab === "主动探索" && <ExplorationPanel {...props} />}
+    {tab === "主动探索" && <ExplorationPanel {...props} key={question?.profileRef} question={question} reset={reset} />}
   </div>;
 }

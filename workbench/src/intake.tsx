@@ -3,6 +3,8 @@ import { Fragment, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { coverage, templates, typeName, type Client, type Descriptor } from "./api";
 import { Empty, Field, Raw, Ref, Tabs, useTask } from "./ui";
+import { BindingLinks, Observations, bindingFields, type Link, type Observation } from "./observations";
+import { BatchScope, SourceProgress, segmentFrom, sourceScope, type SourceScope } from "./progress";
 
 type Props = { api: Client };
 type Receipt = { definition: string; revision: string; number: number; issued: boolean };
@@ -87,10 +89,22 @@ function RevisionTag({ r }: { r: Receipt }) {
     </div>
   );
 }
-function Editor({ api, source }: { api: Client; source?: Revision }) {
+function observedRows(entry: Observation): Row[] {
+  return entry.observation.fields.filter((f) => f.path.length === 1).map((f) => ({
+    key: f.path[0],
+    type: f.type && Object.hasOwn(templates, f.type) ? f.type : "",
+    label: f.label ?? "",
+    meaning: f.meaning ?? "",
+    params: JSON.stringify({ dimension: f.dimension, unit: f.unit }),
+    required: false,
+    nullable: f.nullable ?? false,
+  }));
+}
+
+function Editor({ api, source, basis }: Props & { source?: Revision; basis?: Observation }) {
   const draft = source?.definition,
     desc = draft?.body.descriptor;
-  const [rows, setRows] = useState<Row[]>(() => (desc ? rowsFrom(desc) : [blank()]));
+  const [rows, setRows] = useState<Row[]>(() => desc ? rowsFrom(desc) : basis ? observedRows(basis) : [blank()]);
   const [kind, setKind] = useState(draft?.body.kind ?? "model");
   const [revise, setRevise] = useState(!!source || !api.has("register"));
   const saved = useTask<Receipt>();
@@ -158,6 +172,12 @@ function Editor({ api, source }: { api: Client; source?: Revision }) {
           </label>
         )}
       </div>
+      {basis && <div className="notice">
+        <strong>整理候选结构 · {basis.observation.objectKey}</strong>
+        <Ref name="观察引用" value={basis.observationRef} />
+        <p>只带入已观察的顶层字段。请补充嵌套结构和类型参数，核对必填、可空、单位和语义，再登记草稿。</p>
+        <Raw title="核对原始观察" data={basis.observation} />
+      </div>}
       <div className="grid">
         {revise ? (
           <Fragment key="revise">
@@ -240,6 +260,7 @@ function Editor({ api, source }: { api: Client; source?: Revision }) {
                 />
                 <select
                   aria-label={"字段类型 " + (i + 1)}
+                  required
                   value={r.type}
                   onChange={(e) =>
                     change(i, {
@@ -248,6 +269,7 @@ function Editor({ api, source }: { api: Client; source?: Revision }) {
                     })
                   }
                 >
+                  {!r.type && <option value="">请选择类型</option>}
                   {Object.keys(templates).map((type) => (
                     <option value={type} key={type}>
                       {typeName({ type })}
@@ -584,7 +606,13 @@ type Batch = {
   conflicts?: unknown[];
   unknown?: unknown[];
 };
-function IntakeAction({ api, tab }: Props & { tab: string }) {
+type Handoff = { basis: Observation; link: Link };
+
+function IntakeAction({ api, tab, handoff, inspect }: Props & {
+  tab: string; handoff?: Handoff; inspect: (scope: SourceScope) => void;
+}) {
+  const [links, setLinks] = useState<Link[]>(handoff ? [handoff.link] : []);
+  const [mode, setMode] = useState("");
   const task = useTask<Batch>();
   const binding = useTask<{ source: string; bindingRevision: number; contractRevision: string }>();
   const source = ["来源登记", "换绑来源"].includes(tab),
@@ -604,9 +632,10 @@ function IntakeAction({ api, tab }: Props & { tab: string }) {
           id = String(f.get("ref"));
         if (source) {
           const contractRevision = f.get("contract");
-          binding.run(() =>
+          binding.run(async () =>
             create
               ? api.call("register_source", {
+                  ...bindingFields(links),
                   sourceKey: id,
                   protocol: "json",
                   expectedRevision: null,
@@ -615,12 +644,12 @@ function IntakeAction({ api, tab }: Props & { tab: string }) {
                 })
               : api.call(
                   "rebind",
-                  { contractRevision, expectedRevision: Number(f.get("version")) },
+                  { contractRevision, expectedRevision: Number(f.get("version")), ...bindingFields(links) },
                   id,
                 ),
           );
         } else
-          task.run(() =>
+          task.run(async () =>
             submit
               ? api.call(
                   "submit",
@@ -628,6 +657,7 @@ function IntakeAction({ api, tab }: Props & { tab: string }) {
                     bindingRevision: Number(f.get("version")),
                     expectedCount: f.get("count") || null,
                     submissionKey: f.get("key") || null,
+                    segment: segmentFrom(f),
                     change: String(f.get("change") || "").trim() ? exact(String(f.get("change"))) : undefined,
                   },
                   id,
@@ -647,6 +677,11 @@ function IntakeAction({ api, tab }: Props & { tab: string }) {
             <input name="contract" required />
           </Field>
         )}
+        {source && api.has("manage_source_metadata") &&
+          <BindingLinks canDescribe={api.has("describe_revision")} value={links} selected={handoff?.basis} onChange={(value) => {
+            binding.clear();
+            setLinks(value);
+          }} />}
         {create && (
           <label>
             <input type="checkbox" name="trusted" />
@@ -666,14 +701,7 @@ function IntakeAction({ api, tab }: Props & { tab: string }) {
         </label>}
         {submit && (
           <>
-            <div className="grid">
-              <Field title="预期成员数">
-                <input name="count" inputMode="numeric" pattern="0|[1-9][0-9]*" />
-              </Field>
-              <Field title="可信送达编号（可选）">
-                <input name="key" />
-              </Field>
-            </div>
+            <BatchScope mode={mode} select={api.acceptsBody("submit", "segment") ? setMode : undefined} />
             <Field title="变化声明 · JSON（普通批次留空）">
               <textarea name="change" rows={2} placeholder='{"action":"append","generation":"1"}' />
             </Field>
@@ -703,6 +731,10 @@ function IntakeAction({ api, tab }: Props & { tab: string }) {
             已收 {b.received} 条 · 有效 {b.validCount} 条 · {coverage[b.coverage]}
           </strong>
           <Ref name="提交引用" value={b.submission} />
+            {mode && api.permits("inspect_source_progress") && <button type="button"
+              onClick={(e) => inspect(sourceScope(new FormData(e.currentTarget.form!)))}>
+              查看分区接收进度
+            </button>}
           {b.change && (
             <>
               <p>已接收变化材料。采用情况以目标的选择记录为准。</p>
@@ -924,9 +956,13 @@ export function Intake({ api }: Props) {
       .filter(([k]) => api.has(k))
       .map(([, v]) => v),
     ...(["assess_quality","approve_quality"].some(api.has) ? ["质量决定"] : []),
+    ...(api.has("manage_source_metadata") ? ["外部结构"] : []),
+    ...(api.permits("inspect_source_progress") ? ["接收进度"] : []),
   ];
   const [tab, select] = useState(choices[0]);
   const [source, set] = useState<Revision>();
+  const [handoff, send] = useState<Handoff>();
+  const [progress, setProgress] = useState<SourceScope>();
   if (!tab) return <Empty>当前范围没有开放模型或接入操作。</Empty>;
   return (
     <section className="panel">
@@ -934,12 +970,20 @@ export function Intake({ api }: Props) {
         choices={choices}
         active={tab}
         select={(t) => {
+          if (t === tab) return;
           set(undefined);
+          send(undefined);
+          setProgress(undefined);
           select(t);
         }}
       />
-      {tab === "质量决定" ? <DecideQuality api={api} /> : tab === "定义编辑" ? (
-        <Editor source={source} api={api} />
+      {tab === "接收进度" ? <SourceProgress api={api} initial={progress} /> : tab === "外部结构" ? (
+        <Observations api={api} start={(next, basis, fields = []) => {
+          send({basis, link:{observationRef:basis.observationRef, fields}});
+          select(next);
+        }} />
+      ) : tab === "质量决定" ? <DecideQuality api={api} /> : tab === "定义编辑" ? (
+        <Editor source={source} api={api} basis={handoff?.basis} />
       ) : tab === "修订与签发" ? (
         <Review
           api={api}
@@ -951,7 +995,8 @@ export function Intake({ api }: Props) {
       ) : ["登记数据集", "更新要求", "采用内容"].includes(tab) ? (
         <DatasetAction key={tab} api={api} tab={tab} />
       ) : (
-        <IntakeAction key={tab} api={api} tab={tab} />
+        <IntakeAction key={tab} api={api} tab={tab} handoff={handoff}
+          inspect={(scope) => { setProgress(scope); select("接收进度"); }} />
       )}
     </section>
   );

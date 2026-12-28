@@ -1,4 +1,4 @@
-"""M01 的固定版本读写。同一用例传入同一 PostgreSQL 会话。"""
+"""在调用方提供的 PostgreSQL 会话中读写定义及其修订版本。"""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -89,6 +89,10 @@ def definition_exists(tx: Session, domain: Domain, ref: UUID) -> bool:
 def get_revision(
     tx: Session, domain: Domain, revision: UUID, *, change=False
 ) -> Revision:
+    # 同一事务的多个输入、输出会反复解析签发版。草稿、锁定读取和退役决定仍查库。
+    key = (domain, revision)
+    if not change and key in tx.issued_revisions:
+        return tx.issued_revisions[key]
     row = tx.execute(
         """
         SELECT d.id, r.id, r.number, r.previous_id, r.issued_at IS NOT NULL,
@@ -102,7 +106,7 @@ def get_revision(
     ).fetchone()
     if not row:
         raise DefinitionError("not_found", "revision")
-    return Revision(
+    result = Revision(
         *row[:5],
         Definition(*row[5:8]),
         Draft(
@@ -112,6 +116,9 @@ def get_revision(
             body=row[11],
         ),
     )
+    if result.issued:
+        tx.issued_revisions[key] = result
+    return result
 
 
 type RetirementAction = Literal["stop_adoption", "retire"]
@@ -152,6 +159,11 @@ def admit_new_use(tx: Session, usage: Literal["binding", "adoption"], *revisions
         "SELECT id FROM model.revision WHERE id=ANY(%s::uuid[]) ORDER BY id FOR SHARE",
         (refs,),
     )
+    check_new_use(tx, usage, refs)
+
+
+def check_new_use(tx: Session, usage: Literal["binding", "adoption"], refs: list[UUID]):
+    """检查当前停止决定。真正建立依赖仍须通过 admit_new_use 排序。"""
     stopped = tx.execute(
         """SELECT action FROM model.retirement WHERE revision_id=ANY(%s::uuid[])
            AND applies_to IN ('all',%s) AND effective_at<=statement_timestamp()
@@ -237,6 +249,51 @@ def referenced_model(source: Revision) -> Revision:
     if not source.issued:
         raise DefinitionError("unissued_dependency", "modelRevision")
     return source
+
+
+def catalog_models(tx, domain, refs):
+    """目录只使用已签发模型。每个修订批量读取一次，不展开契约或样本。"""
+    if not refs:
+        return {}
+    rows = tx.execute(
+        """SELECT r.id,r.definition_id,r.label,r.body->'descriptor'
+           FROM model.revision r JOIN model.definition m ON m.id=r.definition_id
+           JOIN model.domain d ON m.domain_id=d.id
+           WHERE r.id=ANY(%s::uuid[]) AND m.kind='model' AND r.issued_at IS NOT NULL
+             AND d.organization=%s AND d.domain_key=%s""",
+        (list(refs), domain.organization, domain.key),
+    )
+    return {
+        ref: (definition, label, DataDescriptor.model_validate(body))
+        for ref, definition, label, body in rows
+    }
+
+
+def catalog_mappings(tx, domain, refs, purpose):
+    """只给出已签发、当前适用的声明，授权和组合准入另行判断。"""
+    if not refs:
+        return
+    rows = tx.execute(
+        """SELECT r.id,r.body,statement_timestamp()
+           FROM model.revision r JOIN model.definition m ON m.id=r.definition_id
+           JOIN model.domain d ON d.id=m.domain_id
+           WHERE m.kind='mapping' AND d.organization=%s AND d.domain_key=%s
+             AND r.issued_at IS NOT NULL AND EXISTS (
+                SELECT FROM model.binding b WHERE b.revision_id=r.id
+                AND b.target_revision=ANY(%s::uuid[]))
+             AND NOT EXISTS (SELECT FROM model.retirement t WHERE t.revision_id=r.id
+                AND t.effective_at<=statement_timestamp() AND t.action='retire')
+           ORDER BY r.id""",
+        (domain.organization, domain.key, list(refs)),
+    )
+    for ref, raw, now in rows:
+        body = MappingBody.model_validate(raw)
+        if (
+            purpose in body.purposes
+            and body.valid_from <= now
+            and (body.valid_until is None or now < body.valid_until)
+        ):
+            yield ref, body
 
 
 def resolve_model(

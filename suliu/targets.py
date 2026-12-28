@@ -1,4 +1,4 @@
-"""U01 固定资产组成与产品承诺。登记资格不授予读取、组合或发布权。"""
+"""登记资产组成和产品契约。读取、组合与发布需要各自的许可。"""
 
 from dataclasses import replace
 from uuid import UUID

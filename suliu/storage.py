@@ -1,4 +1,4 @@
-"""M03 固定逻辑切面，在打开受控关系时才选择物理表示。"""
+"""先确定逻辑切面，打开获准的读取范围时再选择物理表示。"""
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
@@ -294,16 +294,15 @@ def locate(fixed: FixedSlice, position: int) -> tuple[SourceSlice, int]:
 
 
 @dataclass(frozen=True)
-class ReadResult:
+class ReadBasis:
+    """实际贡献范围。复用统计摘要时可重建依据，无须伪造输入成员或再次读取。"""
+
     slice: FixedSlice
-    fields: tuple[Path, ...]
-    members: list[dict[str, Any]]
     truncated: bool
     positions: tuple[int, ...]
     # 仅记录发生消重的组，键为代表位置，组内包括代表自身。
     duplicates: dict[int, tuple[int, ...]]
-    locations: tuple[dict[UUID, list[int]], ...] = ()
-    payload_bytes: int = 0
+    locations: tuple[dict[UUID, list[int]], ...]
 
     @property
     def direct_source(self) -> SourceSlice:
@@ -316,6 +315,13 @@ class ReadResult:
         if isinstance(self.slice, SourceSlice):
             return self.slice.scope.decision_ref
         return self.slice.decision_ref
+
+
+@dataclass(frozen=True)
+class ReadResult(ReadBasis):
+    fields: tuple[Path, ...]
+    members: list[dict[str, Any]]
+    payload_bytes: int = 0
 
 
 def reserve_originals(tx, decision, store, volumes):
@@ -457,7 +463,7 @@ def requires_copy(
     retain_until: datetime | None,
     independent: bool,
 ) -> list[tuple[UUID, tuple[int, ...]]]:
-    """07.1 现有提交表示只能按原授权引用。无固定期限时依赖每次实际重读资格。"""
+    """引用已有的提交表示仍受原授权约束。无固定期限时，每次重读都需核验资格。"""
     return [
         (part.submission, part.positions)
         for part in parts
@@ -835,7 +841,7 @@ def resolve_slice(
 
 
 def read_material(tx: Session, submission: UUID, positions: tuple[int, ...]):
-    """M02 取经选择的变化材料。补丁和移除声明没有完整记录的投影语义。"""
+    """读取已选中的变化材料。补丁和移除声明不能按完整记录投影。"""
     layout = choose_representations(tx, {submission})[submission]
     physical = [layout.at(pos)[1] for pos in positions]
     rows = tx.execute(
@@ -906,12 +912,12 @@ def _object_projection(tree, params, parent=()):
 
 
 def comparable(column: sql.Composable, value: Value):
-    """JSONB 仅为载体。对照 M01 的标量等价规则生成 PostgreSQL 比较值。"""
+    """依据模型的标量等价规则生成 PostgreSQL 比较值，保留 JSONB 表示之外的类型信息。"""
     text = sql.SQL("({} #>> '{{}}')").format(column)
     if value.type in ("integer", "decimal"):
         return sql.SQL("{}::numeric").format(text)
     if value.type == "instant":
-        # M01 允许的显式偏移范围大于 PostgreSQL timestamptz 直接输入范围。
+        # 模型允许的显式偏移范围大于 PostgreSQL timestamptz 的直接输入范围。
         return sql.SQL("""(CASE WHEN right({0},1)='Z' THEN left({0},-1)::timestamp
             ELSE left({0},-6)::timestamp - right({0},6)::interval END)""").format(text)
     if value.type in ("date", "boolean"):
@@ -1109,14 +1115,14 @@ def read_rows(
         raise ReadError("calculation_byte_limit")
     page = rows[:limit] if rows[0][1] is not None else []
     return ReadResult(
-        fixed,
-        fields,
-        [row[2] for row in page],
-        rows[0][1] is not None and len(rows) > limit,
-        tuple(row[1] for row in page),
-        {row[1]: tuple(row[3]) for row in page if row[3]},
-        relation.locations,
-        size,
+        slice=fixed,
+        fields=fields,
+        members=[row[2] for row in page],
+        truncated=rows[0][1] is not None and len(rows) > limit,
+        positions=tuple(row[1] for row in page),
+        duplicates={row[1]: tuple(row[3]) for row in page if row[3]},
+        locations=relation.locations,
+        payload_bytes=size,
     )
 
 
@@ -1399,6 +1405,33 @@ def selected_parts(
     if not row:
         raise ReadError("content_conflict")
     return row[0], composition(tx, row[0])
+
+
+def catalog_ranges(tx, domain, datasets, contents):
+    """只定位当前各分区采用与已采用过的指定版本，不展开成员或存储位置。"""
+    return tx.execute(
+        """WITH visible AS (
+            SELECT s.id,s.partitions,s.model_revision FROM storage.dataset s
+            JOIN model.domain d ON d.id=s.domain_id
+            WHERE d.organization=%s AND d.domain_key=%s
+        )
+        SELECT 'dataset',s.id,s.id,s.partitions,s.model_revision,
+               a.scope_key,a.id,a.revision_id,r.model_revision
+        FROM visible s LEFT JOIN LATERAL (
+            SELECT DISTINCT ON (scope_key) scope_key,id,revision_id
+            FROM storage.adoption WHERE dataset_id=s.id ORDER BY scope_key,number DESC
+        ) a ON true
+        LEFT JOIN storage.revision r ON r.id=a.revision_id
+        WHERE s.id=ANY(%s::uuid[])
+        UNION ALL
+        SELECT 'content',r.id,s.id,s.partitions,s.model_revision,
+               r.scope_key,NULL,r.id,r.model_revision
+        FROM storage.revision r JOIN visible s ON s.id=r.dataset_id
+        WHERE r.id=ANY(%s::uuid[]) AND EXISTS (
+            SELECT FROM storage.adoption a WHERE a.revision_id=r.id)
+        ORDER BY 1,2,6""",
+        (domain.organization, domain.key, datasets, contents),
+    ).fetchall()
 
 
 def managed_origins(tx, domain, refs, kind):

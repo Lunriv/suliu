@@ -1,4 +1,4 @@
-"""U01 计算修订与虚拟目标的静态依赖。只读已签表达和选择，不打开任何成员。"""
+"""从已签发的计算表达式与选择记录解析静态依赖，无需打开数据正文。"""
 
 from collections import defaultdict
 from functools import cache

@@ -1,4 +1,4 @@
-"""M01 变化来件只验证声明和操作。完整记录约束在应用差异后再次生效。"""
+"""验证变化声明及其操作。在应用差异后，按完整记录重新核对约束。"""
 
 from copy import deepcopy
 from datetime import datetime

@@ -1,4 +1,4 @@
-"""M06 只写授权、禁令与审计。决定依赖调用方给出的确定目标与上游引用。"""
+"""按确定的目标和上游引用核验许可，记录授权、禁令与审计事实。"""
 
 from contextlib import contextmanager
 from dataclasses import asdict, replace
@@ -278,13 +278,100 @@ def discovery_actions(tx: Session, ctx: RequestContext):
         enabled.add("describe")
     if query:
         enabled.add("query")
+    if {"analyze", "explore"} <= enabled:
+        enabled.add("profile")
+    else:
+        enabled.discard("explore")
     if "trace" in enabled:
         enabled.add("read_withdrawal")
+        if "verify_quality" in actions:
+            enabled.add("inspect_changes")
     else:
         enabled.difference_update(
-            {"retire", "dispose_representation", "verify_disposition"}
+            {"retire", "dispose_representation", "verify_disposition", "export_lineage"}
         )
+    if not {"trace", "verify_delivery", "manage_source_metadata"} <= enabled:
+        enabled.discard("bind_delivery_destination")
     return enabled, targets
+
+
+def visible_revisions(tx, ctx, refs):
+    """按当前域和用途核查定义说明资格，不从目录列举权推定模型可见。"""
+    if not refs:
+        return set()
+    rows = tx.execute(
+        """SELECT revision_id,id,permissions,valid_until FROM governance.grant_record
+        WHERE revision_id=ANY(%s::uuid[]) AND permissions->'actions' ? 'describe_revision'
+        AND valid_from<=statement_timestamp() AND statement_timestamp()<valid_until AND """
+        + _CONTEXT,
+        (list(refs), *_context(ctx)),
+    )
+    candidates = [
+        (
+            Use("describe_revision", Target(kind="revision", ref=rev)),
+            Decision(key, Permissions.model_validate(raw), end, frozenset()),
+            (),
+        )
+        for rev, key, raw, end in rows
+    ]
+    return {
+        use.target.ref
+        for (use, _, _), decision in zip(
+            candidates, catalog_decisions(tx, ctx, candidates), strict=True
+        )
+        if decision
+    }
+
+
+def catalog_grants(tx, ctx, kind=None, ref=None):
+    """指定目标可独立查字段。全域发现只从当前主体的可列举对象出发。"""
+    rows = tx.execute(
+        """SELECT id,submission_id,dataset_id,content_id,permissions,valid_until
+        FROM governance.grant_record WHERE """
+        + _CONTEXT
+        + """ AND valid_from<=statement_timestamp() AND statement_timestamp()<valid_until
+        AND coalesce(submission_id,dataset_id,content_id) IS NOT NULL
+        AND (%s::text IS NULL OR %s=CASE WHEN submission_id IS NOT NULL THEN 'source_slice'
+                  WHEN dataset_id IS NOT NULL THEN 'dataset' ELSE 'content' END)
+        AND CASE WHEN %s::uuid IS NULL THEN permissions->'actions' ? 'list'
+                 ELSE coalesce(submission_id,dataset_id,content_id)=%s END""",
+        (*_context(ctx), kind, kind, ref, ref),
+    )
+    return {
+        (
+            "source_slice" if src else "dataset" if dataset else "content",
+            src or dataset or content,
+        ): Decision(key, Permissions.model_validate(raw), end, frozenset())
+        for key, src, dataset, content, raw, end in rows
+    }
+
+
+def catalog_decisions(tx, ctx, candidates):
+    """批量取得禁令。按各自的模型、采用范围、来源绑定核对，与目标发现共用裁定。"""
+    if not candidates:
+        return
+    targets = {
+        ref for use, _, parents in candidates for ref in (use.target.ref, *parents)
+    }
+    blocks = tx.execute(
+        """SELECT coalesce(source_id,submission_id,revision_id,definition_id,dataset_id,
+                  content_id,computation_id,calculation_id,result_id),binding_revision,
+                  id,field_path,action,member_position,content_id
+           FROM governance.restriction WHERE """
+        + _ACTIVE_RESTRICTIONS,
+        _block_params(ctx, None, list(targets)),
+    ).fetchall()
+    for use, prior, parents in candidates:
+        applicable = (
+            row[2:]
+            for row in blocks
+            if (row[0] is None or row[0] == use.target.ref or row[0] in parents)
+            and (row[1] is None or row[1] == use.binding_revision)
+        )
+        try:
+            yield _decide(use, prior, _scoped_blocks(use, applicable))
+        except Denied:
+            yield None
 
 
 def list_candidates(
@@ -436,7 +523,7 @@ def record_restriction(
     instruction=None,
     grant_id: UUID | None = None,
 ) -> UUID:
-    """U07 已核准指令且锁定相应来源范围。禁令独立于个别许可。"""
+    """调用方已核准指令并锁定相应来源范围。禁令独立于个别许可。"""
     if not basis:
         raise GrantError("missing_basis")
     ref = tx.execute(

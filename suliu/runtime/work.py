@@ -89,9 +89,11 @@ def begin(
     return row[0]
 
 
-def prior_run(tx, ctx, task, expected):
+def prior_run(tx, ctx, task, expected, *, preview=False):
     row = tx.execute(
-        "SELECT action FROM runtime.task t WHERE t.id=%s AND " + _OWNER + " FOR UPDATE",
+        "SELECT action FROM runtime.task t WHERE t.id=%s AND "
+        + _OWNER
+        + ("" if preview else " FOR UPDATE"),
         (task, *_owner(ctx)),
     ).fetchone()
     if not row:
@@ -104,6 +106,77 @@ def prior_run(tx, ctx, task, expected):
     if run != expected or not finished:
         raise RuntimeConflict("run_conflict")
     return row[0], number, spec, virtual
+
+
+def confirmed_port(tx, ctx, run, port):
+    """复算只使用该次运行的确定请求。复用端也沿用该次受理时的切面。"""
+    row = tx.execute(
+        """SELECT r.specification,r.virtual_inputs
+           FROM runtime.run r JOIN runtime.task t ON t.id=r.task_id
+           JOIN runtime.run_output o ON o.run_id=r.id
+           WHERE r.id=%s AND o.port=%s AND t.action='maintain' AND """
+        + _OWNER,
+        (run, port, *_owner(ctx)),
+    ).fetchone()
+    if not row:
+        raise RuntimeConflict("not_found")
+    return row
+
+
+def history(tx, ctx, task, before, limit):
+    """按本任务的固定序号向前翻页。计量由尝试归集，不能与输出或预算分摊行相乘。"""
+    rows = tx.execute(
+        """SELECT r.id,r.number,r.status,r.registered_at,r.finished_at,cardinality(r.ports),
+                  o.done,o.reused,a.attempts,a.usage
+           FROM runtime.task t
+           LEFT JOIN LATERAL (
+               SELECT id,number,status,registered_at,finished_at,ports FROM runtime.run
+               WHERE task_id=t.id AND (%s::bigint IS NULL OR number<%s)
+               ORDER BY number DESC LIMIT %s
+           ) r ON TRUE
+           CROSS JOIN LATERAL (
+               SELECT count(*) AS done,count(origin_run) AS reused
+               FROM runtime.run_output WHERE run_id=r.id
+           ) o
+           CROSS JOIN LATERAL (
+               WITH attempts AS (SELECT id FROM runtime.attempt WHERE run_id=r.id)
+               SELECT (SELECT count(*) FROM attempts) AS attempts,
+                      jsonb_agg(to_jsonb(totals) ORDER BY totals.unit) AS usage
+               FROM (
+                 SELECT u.unit,sum(u.reserved)::text AS reserved,
+                        coalesce(sum(u.actual),0)::text AS actual,
+                        count(*) FILTER (WHERE u.actual IS NULL) AS pending
+                 FROM attempts a JOIN runtime.usage u ON u.work_id=a.id GROUP BY u.unit
+               ) totals
+           ) a
+           WHERE t.id=%s AND """
+        + _OWNER
+        + " ORDER BY r.number DESC",
+        (before, before, limit + 1, task, *_owner(ctx)),
+    ).fetchall()
+    if not rows:
+        raise RuntimeConflict("not_found")
+    return {
+        "items": [
+            {
+                "runRef": ref,
+                "runNumber": number,
+                "status": status,
+                "registeredAt": started,
+                "finishedAt": ended,
+                "portCount": size,
+                "confirmed": done,
+                "reused": reused,
+                "attempts": attempts,
+                "usage": charges or [],
+            }
+            for ref, number, status, started, ended, size, done, reused, attempts, charges in rows[
+                :limit
+            ]
+            if ref
+        ],
+        "nextBefore": rows[limit - 1][1] if len(rows) > limit else None,
+    }
 
 
 def ticket(tx, ctx, task, run=None):

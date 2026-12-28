@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "migrations"
 WORKBENCH = ROOT / "workbench" / "dist"
-SCHEMA_HEAD = "0037_affected_outputs.sql"
+SCHEMA_HEAD = "0041_delivery_destination.sql"
 
 
 def _manifest() -> dict | None:

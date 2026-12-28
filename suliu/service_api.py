@@ -54,6 +54,7 @@ Operation = Literal[
     "search",
     "analyze",
     "explore",
+    "profile",
     "adopt_finding",
     "register_computation",
     "revise_computation",
@@ -86,15 +87,22 @@ Operation = Literal[
     "issue",
     "retire",
     "register_source",
+    "manage_source_metadata",
+    "inspect_source_progress",
+    "inspect_changes",
     "rebind",
     "submit",
     "receipt",
     "catalog",
+    "catalog_search",
+    "catalog_fields",
     "query",
     "describe",
     "describe_revision",
     "verify_delivery",
     "trace",
+    "export_lineage",
+    "bind_delivery_destination",
     "withdraw",
     "read_withdrawal",
     "dispose_representation",
@@ -478,9 +486,21 @@ def _input(target, rev):
 
 
 _ADDITIONAL_OPERATIONS = {
+    "catalog_search": ["searchCatalog"],
+    "catalog_fields": ["listCatalogFields"],
+    "export_lineage": ["exportLineage"],
+    "bind_delivery_destination": ["bindDeliveryDestination"],
+    "inspect_source_progress": ["inspectSourceProgress"],
+    "inspect_changes": ["inspectDatasetChanges"],
+    "manage_source_metadata": [
+        "recordSchemaObservation",
+        "listSchemaObservations",
+        "getSchemaObservation",
+        "compareSchemaObservations",
+    ],
     "adopt": ["adoptDataset", "inspectAdoption"],
     "register_work": ["registerWork", "resumeWork", "repeatWork"],
-    "inspect_work": ["inspectWork", "findWork", "inspectRun"],
+    "inspect_work": ["inspectWork", "findWork", "inspectRun", "listWorkRuns"],
     "cancel_work": ["cancelWork"],
     "manage_budget": [
         "setBudget",
@@ -508,8 +528,9 @@ _ADDITIONAL_OPERATIONS = {
     "review_change": ["createChange", "reviewChange", "inspectChange"],
     "register_search_space": ["registerSearchSpace"],
     "search": ["query"],
-    "analyze": ["analyze", "assessClaim", "describeFinding"],
+    "analyze": ["analyze", "assessClaim", "describeFinding", "inspectFindingValue"],
     "explore": ["explore"],
+    "profile": ["profileData"],
     "adopt_finding": ["createFinding", "reviseFinding"],
     "register_computation": ["registerComputation"],
     "revise_computation": ["reviseComputation"],
@@ -706,11 +727,13 @@ def _processing_entries(target, revision, options: queries.ProcessingOptions | N
                 entry["bindings"] = [{"operationId": "analyze"}]
                 project = constraints["parameters"]["frequency"]["measure"]
                 conditions.append("method_parameters")
-            elif action == "explore":
+            elif action in ("profile", "explore"):
                 project = constraints["paths"]
-                conditions.extend(
-                    ["new_evidence", "exploration_budget", "compatible_reference"]
-                )
+                if action == "explore":
+                    conditions.append("new_evidence")
+                conditions.append("exploration_budget")
+                if not retained:
+                    conditions.append("compatible_reference")
             else:
                 project = list(constraints["textPaths"])
                 if constraints["vectorSpaces"]:
@@ -720,7 +743,9 @@ def _processing_entries(target, revision, options: queries.ProcessingOptions | N
                     project = list(dict.fromkeys(project))
             shown = {
                 "project": project,
-                "filters": [] if action == "explore" or retained else fields["filters"],
+                "filters": []
+                if action in ("profile", "explore") or retained
+                else fields["filters"],
                 "add": [],
                 "distinct": [],
             }
@@ -734,6 +759,7 @@ def _processing_entries(target, revision, options: queries.ProcessingOptions | N
                     "search": "ranked_hits",
                     "analyze": "analysis",
                     "explore": "exploration",
+                    "profile": "profile",
                     "evaluate": "independent_ports",
                     "call": "independent_ports",
                 }[action],
@@ -761,6 +787,7 @@ def _mounted(request: Request, spec: dict):
 
 
 def service_routes(*, files=False):
+    from .catalog_api import add_catalog_routes
     from .feedback_exchange_api import Batch, SnapshotClaim, take_snapshot
 
     router = APIRouter(
@@ -775,6 +802,8 @@ def service_routes(*, files=False):
             },
         }
     )
+
+    add_catalog_routes(router)
 
     @router.get("/catalog", operation_id="listCatalog", response_model=CatalogPage)
     def catalog(request: Request, options: Annotated[Catalog, Query()]):
@@ -935,6 +964,10 @@ def service_routes(*, files=False):
             ):
                 raise HTTPException(422, "target_required")
             actions, targets = queries.root_operations(db, ctx)
+            if targets or "catalog" in actions:
+                actions.add("catalog_search")
+            if targets or "describe" in actions:
+                actions.add("catalog_fields")
             if targets and options.operation in (None, "query"):
                 spec["supplies"] = [
                     t
@@ -975,6 +1008,13 @@ def service_routes(*, files=False):
             if options.operation and options.operation != action:
                 continue
             entry = _binding(action)
+            if action == "register_work" and "inspect_work" in actions:
+                entry["bindings"].extend(
+                    [
+                        {"operationId": "previewMaintenance"},
+                        {"operationId": "recomputeRun"},
+                    ]
+                )
             if action == "subscribe":
                 entry["bindings"].append(
                     {"operationId": "downloadFile" if files else "takeResult"}

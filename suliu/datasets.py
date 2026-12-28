@@ -1,4 +1,4 @@
-"""U01 固定数据集要求，U02 采用及切回，U04 对确定内容版作质量判断。"""
+"""管理数据集要求、内容版本的采用与切回，以及针对确定版本的质量判断。"""
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
@@ -649,7 +649,7 @@ def _complete_change(base, item, differences):
 
 
 def _correction_quality(tx, prior, model, rule, values, differences, complete, at):
-    # 候选位置按差异顺序定位；只把缺证的完整成员交给 M04，不创建内容版。
+    # 位置按差异顺序编号。这里只重核缺少证据的完整成员，不创建内容版本。
     candidates = _candidates(differences)
     changes = [
         Change(d.prior, None if d.effect == "modify" and d.merged is None else d.fields)
@@ -715,7 +715,7 @@ def verify_correction_in(tx, ctx, ref, correction, previous, assessment, selecti
 
 
 def assess_in(tx, ctx, ref, item, limit, *, quality=False, request=None):
-    """U02 只评估当前确定前态。审计编号不能作为采用凭据。"""
+    """按当前已确认的前态评估。审计编号不能作为采用凭据。"""
     if not item.change:
         raise ingestion.IntakeError("invalid_change")
     domain = ingestion.domain_of(ctx)
@@ -1043,7 +1043,7 @@ class Datasets:
             )
 
     def judge(self, request: JudgmentInput) -> JudgmentResult:
-        """U04 仅对固定版作决定。重核不改选择，批准不能覆盖缺证或失败。"""
+        """只对固定版本作出决定。重核不改变选择，缺少证据或核对失败时不能批准。"""
         with authorized_transaction(self.db, self.ctx) as tx:
             ctx = self.ctx
             content = request.content
@@ -1252,7 +1252,7 @@ class Datasets:
             membership = {}
             parts = _source_parts(request, items)
         seed = not existing and any(item.change for item in items.values())
-        # 01.3 只允许完整记录作为首次种子，不能绕过差异判定覆盖已有版。
+        # 首次采用必须提供完整记录。已有版本的更新需先核对差异。
         if seed and (
             request.expected_selection
             or any(
@@ -1560,7 +1560,7 @@ def review_publication(
     *,
     virtual=False,
 ):
-    """同 U04 按固定内容取证；选择不改采用记录，也不为弥补期限不足自行产生副本。"""
+    """按固定内容核对证据。选择不改写采用记录，也不自动复制留存期不足的内容。"""
     domain = ingestion.domain_of(ctx)
     dataset = storage.dataset(tx, domain, ref)
     parent, revision, count, scope = storage.content_target(tx, domain, content)

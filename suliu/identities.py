@@ -1,4 +1,4 @@
-"""U04 判定、U07 追溯共用两端定位与当前授权。"""
+"""实体身份判断与历史追溯共用两端定位，分别核对当前权限。"""
 
 from dataclasses import replace
 from uuid import UUID
@@ -53,7 +53,7 @@ def evaluate(
 def resolve_in(
     tx, ctx, pair: IdentityPair, *, command=None, valid_at=None, known_at=None
 ):
-    """U03 只查当前认知。U07 查回原依据还需域追溯权。"""
+    """组合时只查当前判断，回查历史依据还需域追溯权。"""
     ends = (pair.left, pair.right)
     audits = {}
     for end, peer in (ends, ends[::-1]):

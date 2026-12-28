@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, Check, Copy, LoaderCircle } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AlertCircle, Check, Copy, Download, LoaderCircle } from "lucide-react";
 import { ApiError } from "./api";
 
 export function useTask<T>(denied?: (e: ApiError) => void) {
@@ -99,6 +99,15 @@ export function Raw({ data, title = "查看公开描述" }: { data: unknown; tit
     </details>
   );
 }
+export function SaveFile({ bytes, name, label }: { bytes: Blob; name: string; label: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const link = URL.createObjectURL(bytes);
+    setUrl(link);
+    return () => URL.revokeObjectURL(link);
+  }, [bytes]);
+  return url ? <a href={url} download={name} className="inline"><Download />{label}</a> : null;
+}
 export function Tabs({
   choices,
   active,
@@ -111,7 +120,7 @@ export function Tabs({
   return (
     <div className="tabs">
       {choices.map((t) => (
-        <button key={t} onClick={() => select(t)} className={active === t ? "selected" : ""}>
+          <button key={t} aria-pressed={active === t} onClick={() => select(t)} className={active === t ? "selected" : ""}>
           {t}
         </button>
       ))}
@@ -123,4 +132,16 @@ export function Count({ children }: { children: ReactNode }) {
 }
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
+}
+
+export type Page<T> = { items: T[]; nextCursor: string | null };
+
+export function Pager({ page, load, name }: {
+  page: Page<unknown>; load: (cursor?: string) => void; name: string;
+}) {
+  const { nextCursor } = page;
+  return <div className="row">
+    <button className="text" type="button" onClick={() => load()}>{name}首页</button>
+    {nextCursor && <button className="text" type="button" onClick={() => load(nextCursor)}>下一页{name}</button>}
+  </div>;
 }

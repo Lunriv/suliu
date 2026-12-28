@@ -44,7 +44,7 @@ export function clearConfirmation({ currentTarget: form, target }: { currentTarg
   }
 }
 
-export function Operation<T>({ api, request, button, children, result, watch, once, danger }: {
+export function Operation<T>({ api, request, button, children, result, watch, once, danger, disabled }: {
   api: Client;
   request: (inputs: Inputs) => Request;
   button: string;
@@ -53,13 +53,14 @@ export function Operation<T>({ api, request, button, children, result, watch, on
   watch?: unknown;
   once?: boolean;
   danger?: boolean;
+  disabled?: boolean;
 }) {
   const task = useTask<T>();
   useLayoutEffect(() => { task.clear(); }, [watch]);
   return <div className="stack">
     <form className="panel" onChange={(e) => { clearConfirmation(e); task.clear(); }} onSubmit={(e) => {
       e.preventDefault();
-      if (task.busy || (once && task.data != null)) return;
+      if (disabled || task.busy || (once && task.data != null)) return;
       const form = Values(e.currentTarget);
       task.run(async () => {
         const { action, args, path } = request(form);
@@ -69,7 +70,7 @@ export function Operation<T>({ api, request, button, children, result, watch, on
       <fieldset className="stack" disabled={task.busy}>
         {children}
         <div className="row start">
-          <button className={danger ? "danger" : "primary"} disabled={once && !!task.data}>{button}</button>
+          <button className={danger ? "danger" : "primary"} disabled={disabled || (once && !!task.data)}>{button}</button>
         </div>
       </fieldset>
       {task.status}

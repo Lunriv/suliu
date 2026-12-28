@@ -191,8 +191,21 @@ class Client:
 
     def catalog(self, **params):
         """逐页展开可见目标；不把目录当作访问许可。"""
+        return self._pages("listCatalog", params)
+
+    def search_catalog(self, **params):
+        """按已声明的元数据匹配，返回目标定位和命中依据。"""
+        return self._pages("searchCatalog", params)
+
+    def list_fields(self, **params):
+        """按确定的目标和端口逐页读取可见字段。"""
+        return self._pages("listCatalogFields", params)
+
+    def _pages(self, operation, params):
+        if "path" in params and not params["path"]:
+            raise ValueError("empty_field_path")
         while True:
-            page = self.call("listCatalog", params=params)
+            page = self.call(operation, params=params)
             yield from page["items"]
             if page["nextCursor"] is None:
                 return

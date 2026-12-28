@@ -1,4 +1,4 @@
-"""M03 的对象存储边界。只接受平台分配的键，不转发外部地址或桶凭据。"""
+"""通过平台分配的对象键访问存储。外部请求不能指定存储地址或桶凭据。"""
 
 from dataclasses import dataclass
 from hashlib import sha256

@@ -1,4 +1,4 @@
-"""U08 回传与实发分别核实。交付详情只附经核准的层级和缺口。"""
+"""分别核实交付事实和外部反馈。交付详情只公开获准查看的证据层级和缺口。"""
 
 from dataclasses import asdict
 from typing import Annotated, Literal
@@ -456,20 +456,6 @@ def _verify_receipt(tx, ctx, ref, proof, submission, path):
     }
 
 
-def _impact(tx, db, ctx, proof, selection=None):
-    try:
-        decide_use(tx, ctx, Use("inspect_work", Target(kind="domain")))
-    except Denied:
-        return {}
-    args = (tx, ctx, proof.previous, db.settings.max_members)
-    result = {"impact": operations_maintenance.affected(*args)}
-    if selection:
-        result["refreshed"] = operations_maintenance.affected(
-            *args, replacement=selection
-        )
-    return result
-
-
 def _correction(tx, db, ctx, ref, proof, candidate, decision, grant):
     incoming = ingestion.get_submissions(
         tx, ingestion.domain_of(ctx), {proof.correction}, adopting=bool(candidate)
@@ -511,7 +497,9 @@ def _correction(tx, db, ctx, ref, proof, candidate, decision, grant):
                VALUES (%s,%s,%s)""",
             (ref, assessment.selection, decision),
         )
-        return {"adoption": assessment} | _impact(tx, db, ctx, proof)
+        return {"adoption": assessment} | operations_maintenance.impact(
+            tx, db, ctx, proof.previous
+        )
     if assessment.selection != proof.previous:
         raise RuntimeConflict("selection_conflict")
     if assessment.pending:
@@ -584,7 +572,9 @@ def inspect(db, ctx, ref):
         status.update(previous=previous, assessment=assessment)
         if selection:
             status.update(status="adopted", selectionRef=selection)
-        return status | _impact(tx, db, ctx, proof, selection)
+        return status | operations_maintenance.impact(
+            tx, db, ctx, proof.previous, selection
+        )
 
 
 def review_in(tx, db, ctx, ref, action, basis, candidate=None, *, subscription=None):

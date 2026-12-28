@@ -241,6 +241,12 @@ def test_crash_after_execution_keeps_unsettled_cost(db, action):
             (attempt,) = status["attempts"]
         assert attempt["actual"] is None
         assert budgets.balance(client, budget)["pending"] == "1"
+        history = f"tasks/{task}/runs"
+        (item,) = get(client, history)["items"]
+        assert item["attempts"] == len(status["attempts"])
+        (usage,) = item["usage"]
+        assert usage["unit"] == "evaluations" and usage["pending"] == 1
+        assert usage["actual"] == ("1" if action == "resume" else "0")
         path = f"usage/{attempt['attemptRef']}"
         result = f.put(
             client,
@@ -251,6 +257,9 @@ def test_crash_after_execution_keeps_unsettled_cost(db, action):
         balances = budgets.balance(client, budget)
         assert balances["pending"] == "0"
         assert balances["settled"] == ("2" if action == "resume" else "1")
+        (updated,) = get(client, history)["items"][0]["usage"]
+        assert updated["pending"] == 0
+        assert updated["actual"] == balances["settled"] == updated["reserved"]
         with db.transaction() as tx:
             assert tx.execute("SELECT count(*) FROM computation.result").fetchone() == (
                 int(action == "resume"),

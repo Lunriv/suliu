@@ -1,4 +1,4 @@
-"""M07 不可变清单、发布选择与历史查证。数据集采用次序不参与供应解析。"""
+"""保存不可变的发布清单和供应选择。供应版本独立于数据集的采用顺序。"""
 
 from datetime import datetime
 from typing import Literal, Self

@@ -4,6 +4,8 @@ import { type CalculationLink, DraftEditor } from "./calculate";
 import { SubscribeForm } from "./feedback";
 import { Receive } from "./exchange";
 import { QualityTrail } from "./quality";
+import { Directory } from "./directory";
+import type { ProfileLink } from "./profile";
 import { useEffect, useState } from "react";
 import { ArrowRight, ChevronRight, Database, Plus, Search, Trash2 } from "lucide-react";
 import {
@@ -302,9 +304,11 @@ type PublicResult = {
 type OutputField = {path:Path; key:string};
 type Participation = {port:PublicPort; role:string; ordinal:number; fields:OutputField[]};
 
-function SupplyBuilder({api, verify, spec,ports}: Props & {spec:Spec;ports: PublicPort[]}) {
+function SupplyBuilder({api, verify, spec,ports,denied}: Props & {
+  spec: Spec; ports: PublicPort[]; denied?: (error: Error) => void;
+}) {
   const [slots,setSlots]=useState<Participation[]>([]);
-  const run=useTask<PublicResult>();
+  const run=useTask<PublicResult>(denied);
   const [serial,setSerial]=useState(1);
   function update(next: Participation[]) {run.clear();setSlots(next)}
   function add(port:PublicPort) {
@@ -348,7 +352,7 @@ function SupplyBuilder({api, verify, spec,ports}: Props & {spec:Spec;ports: Publ
         </div>
       })}
       {conflict && <p className="warning">角色与序号的组合、各输出键须分别唯一。</p>}
-      <Receive {...{ api, spec, ready, verify }} query={{ inputs, projection }} busy={run.busy} clear={run.clear}
+      <Receive {...{ api, spec, ready, verify, denied }} query={{ inputs, projection }} busy={run.busy} clear={run.clear}
         run={(body) => run.run(() => api.call(["query", "query"], body, undefined, spec))} />
       {run.status}
       {ready && api.permits(["subscribe", "subscribe"]) && new Set(inputs.map(i => i.port)).size === inputs.length &&
@@ -429,17 +433,21 @@ function EndPublication({api}:{api:Client}) {
   </form>
 }
 
-export function Explore({ api, verify, calculate }: Props & CalculationLink) {
+export function Explore({ api, verify, calculate, compareProfiles }: Props & CalculationLink & ProfileLink) {
   const [kind, setKind] = useState<Kind>("source_slice");
   const [tab,setTab]=useState("直接读取");
   const choices=["直接读取"];
+  if (api.permits("catalog_search")) choices.push("目录搜索");
   if (api.permits(["evaluate", "query"], api.root, "calculation")) choices.push("临时计算");
   if (api.root.supplies?.length) choices.push("正式供应");
   if (["prepare_release","select_release","verify_release"].some(api.has)) choices.push("发布核查");
   if (api.has("withdraw_release")) choices.push("供应退出");
   return <>
     {choices.length>1 && <Tabs choices={choices} active={tab} select={setTab}/>}
-    {tab === "临时计算" ? <DraftEditor api={api} verify={verify}
+    {tab === "目录搜索" ? <Directory api={api} compareProfiles={compareProfiles}>
+      {(spec, denied) => <ReadTarget {...{api, verify, spec, denied}} />}
+    </Directory>
+      : tab === "临时计算" ? <DraftEditor api={api} verify={verify}
       locate={(result) => calculate({ tab: "确定结果", result })}
       call={api.permits(["call", "describeCalculation"]) ? (revision) => calculate({ tab: "调用修订", revision }) : undefined} />
       : tab === "供应退出" ? <EndPublication api={api} />
@@ -447,6 +455,17 @@ export function Explore({ api, verify, calculate }: Props & CalculationLink) {
       : tab === "发布核查" ? <Publication api={api} />
       : <Catalog key={kind} {...{api, verify, kind, setKind}} />}
   </>;
+}
+
+function ReadTarget({ api, verify, spec, denied }: Props & { spec: Spec; denied: (e: Error) => void }) {
+  const op = spec.operations.find((o) => o.operation === "query");
+  if (!op) return <Empty>{spec.descriptor ? "仅可查看说明，当前无可用查询。" : "仅可查看引用。"}</Empty>;
+  if (op.ports?.length) return <SupplyBuilder {...{api, verify, spec, ports: op.ports, denied}} />;
+  if (op.fields && spec.descriptor && op.outputs?.mode === "inline" &&
+      op.outputs.shape === "records" && op.outputs.mediaType === "application/json") {
+    return <Builder {...{api, verify, spec, op, denied}} />;
+  }
+  return <Empty>该操作的输出形式尚不支持。</Empty>;
 }
 
 function Catalog({api, verify, kind, setKind}: Props & { kind: Kind; setKind: (k: Kind) => void }) {
@@ -472,7 +491,6 @@ function Catalog({api, verify, kind, setKind}: Props & { kind: Kind; setKind: (k
       validAt: validAt.trim() || undefined, knownAt: knownAt.trim() || undefined }));
   }
   const spec = target.data;
-  const op = spec?.operations.find((o) => o.operation === "query");
   return (
     <div className="explore">
       <div className="panel catalog">
@@ -590,26 +608,11 @@ function Catalog({api, verify, kind, setKind}: Props & { kind: Kind; setKind: (k
         {!spec && !target.busy && !target.status && !denied && (
           <Empty>从目录选择目标，或输入已知引用读取可用操作。</Empty>
         )}
-        {spec &&
-          (!op ? (
-            <Empty>{spec.descriptor ? "仅可查看说明，当前无可用查询。" : "仅可查看引用。"}</Empty>
-          ) : op.fields &&
-            spec.descriptor &&
-            op.outputs?.mode === "inline" &&
-            op.outputs.shape === "records" &&
-            op.outputs.mediaType === "application/json" ? (
-            <Builder
-              key={ref}
-              {...{ api, spec, op, verify }}
-              denied={(e) => {
-                target.clear();
-                list.clear();
-                setDenied(e.message);
-              }}
-            />
-          ) : (
-            <Empty>该操作的输出形式尚不支持。</Empty>
-          ))}
+        {spec && <ReadTarget {...{api, spec, verify}} denied={(e) => {
+          target.clear();
+          list.clear();
+          setDenied(e.message);
+        }} />}
       </div>
     </div>
   );

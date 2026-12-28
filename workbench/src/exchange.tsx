@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Download, Play } from "lucide-react";
 import type { ApiError, Client, DownloadedVolume, ResumeBasis, Spec } from "./api";
 import { Choice, Integer, Text } from "./controls";
 import { type Terms, completeTerms, OptionalTerms } from "./terms";
-import { Ref, useTask } from "./ui";
+import { Ref, SaveFile, useTask } from "./ui";
 
 const policy = (spec: Spec) => spec.operations.find((o) => o.operation === "query")?.constraints;
 function canDownload(api: Client, spec: Spec) {
@@ -11,19 +11,11 @@ function canDownload(api: Client, spec: Spec) {
 }
 
 function SaveVolume({ data, verify }: { data: DownloadedVolume; verify?: (id: string) => void }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    const link = URL.createObjectURL(data.bytes);
-    setUrl(link);
-    return () => URL.revokeObjectURL(link);
-  }, [data.bytes]);
   const { volume: part, digest, deliveryRef } = data;
   return <div className="notice entry-main">
     <div className="row">
       <strong>卷号 {part.number} · 共 {part.volumeCount} 卷</strong>
-      {url && <a href={url} download={deliveryRef + "-" + part.number + ".json"} className="inline">
-        <Download />保存本卷
-      </a>}
+      <SaveFile bytes={data.bytes} name={deliveryRef + "-" + part.number + ".json"} label="保存本卷" />
     </div>
     <p>整批 {part.members} 条 · 本卷从位置 {part.start} 起，共 {part.length} 条</p>
     <Ref name="交付引用" value={deliveryRef} />

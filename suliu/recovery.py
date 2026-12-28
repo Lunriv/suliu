@@ -1,4 +1,4 @@
-"""07.3 同版 PostgreSQL 离线恢复核对。只在隔离副本执行，不对外开放或启动服务。"""
+"""在隔离副本上离线核对同版本的 PostgreSQL 恢复结果，无需启动应用服务。"""
 
 from collections.abc import Mapping
 from dataclasses import dataclass

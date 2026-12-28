@@ -57,6 +57,8 @@ export type Operation = {
   conditions?: string[];
   inputs?: unknown[];
   constraints?: {
+    paths?: Path[];
+    explicitPaths?: Path[];
     maxAdditionPrecision?: number;
     fileFormat?: string;
     resume?: string;
@@ -84,7 +86,7 @@ export function understands(operation: Operation) {
   if (operation.conditions?.some((condition) => !conditions.has(condition))) return false;
   const output = operation.outputs;
   return !output || (output.mediaType === "application/json" && output.mode === "inline" &&
-    ["records", "independent_ports", "scalar", "record", "collection", "ranked_hits", "analysis", "exploration"].includes(output.shape));
+    ["records", "independent_ports", "scalar", "record", "collection", "ranked_hits", "analysis", "exploration", "profile"].includes(output.shape));
 }
 export type Auth = { domain: string; purpose: string; token: string };
 export type TimeBasis = {
@@ -139,6 +141,7 @@ type Route = {
   method: string;
   url: string;
   params: Parameter[];
+  bodyFields: Set<string>;
   kinds: Set<string>;
   feedback: Set<string>;
 };
@@ -150,7 +153,9 @@ function branches(schema: Schema, body?: DocumentType) {
 
 function requestOptions(schema: Schema, body?: DocumentType) {
   const variants = new Map<string, boolean>();
+  const bodyFields = new Set<string>();
   for (const part of branches(schema, body)) {
+    for (const key of Object.keys(part?.properties ?? {})) bodyFields.add(key);
     // 文件首卷的约定写在 query 内。普通读取与正式供应共用无 kind 的入口。
     const nested = part?.properties?.kind ? undefined : part?.properties?.query;
     for (const variant of nested ? branches(schema, nested) : [part]) {
@@ -162,7 +167,7 @@ function requestOptions(schema: Schema, body?: DocumentType) {
   }
   const kinds = new Set([...variants.keys()].filter(Boolean));
   const feedback = new Set([...variants.keys()].filter((key) => variants.get(key)));
-  return { kinds, feedback };
+  return { kinds, feedback, bodyFields };
 }
 
 // 单一位置可以沿用单引用。多个位置必须明确给出各参数名，不能根据出现次序猜测。
@@ -188,6 +193,11 @@ const reasons: Record<string, string> = {
   isolation_required: "删除前须先隔离对应位置",
   evidence_time: "材料时间须在撤回和交付之后，且不能晚于当前时间",
   unconfirmed_delivery: "交接尚未确认，请先核对实际发放范围",
+  delivery_unconfirmed: "尚无完整的交付确认，请核对本次实际发放记录",
+  lineage_not_proven: "当前依据不足以导出确切的字段关系，请查看原交付和血缘记录",
+  destination_not_bound: "本次交付尚未登记去向。获准的接收方可从交付血缘预览中登记。",
+  destination_already_bound: "本次交付已登记去向，无法覆盖。点击「查看指定去向」核对原记录。",
+  invalid_destination_mapping: "请为每个实际输出字段指定一个不同的目的字段，并核对观察范围。",
   not_found: "目标不存在或不可见",
   invalid_request: "请检查必填项、引用和参数格式",
   invalid_definition: "定义不符合模型约束",
@@ -201,8 +211,11 @@ const reasons: Record<string, string> = {
   stop_required: "须先在全部适用范围停止新增采用并生效",
   revision_conflict: "前版不匹配，请核对修订",
   binding_conflict: "绑定已变化，请核实前版",
+  progress_changed: "分区进度已变化，请重新查询接收进度",
+  segment_conflict: "分段方式、位置或游标与接收记录不符，请核对分区进度",
   response_limit: "响应超限，请缩小范围",
   input_limit: "输入范围超限，降低返回条数无法减少扫描量",
+  observation_key_required: "独立核验需要一个可用的观察单位键，请核对模型与字段权限",
   output_limit: "无法完整返回，请调整条数限制",
   retrieval_limit: "检索单元超限，请缩小输入范围或调整切分",
   shorter_fragments_required: "请缩短查询、切分长文本或改用连续片段匹配",
@@ -230,6 +243,8 @@ const reasons: Record<string, string> = {
   submission_conflict: "同一送达编号的内容不一致",
   invalid_field_scope: "字段或成员范围无效",
   cursor_expired: "目录已变化，请刷新范围",
+  observation_conflict: "请核对两次观察的来源身份和观察时间",
+  field_mapping_conflict: "请核对原字段和目标路径，避免将同一观察字段重复对应",
   target_stopped: "目标已退出或候选已撤销，请核对原决定",
   selection_conflict: "指定时点没有对应选择，或采用、供应选择已变化，请重新读取能力",
   requirement_conflict: "模型或采用要求已变化，请核对当前依据",
@@ -341,6 +356,10 @@ export function client(auth: Auth) {
   function acceptsQuery(action: Action, name: string) {
     const id = binding(action);
     return !!id && !!routes.get(id)?.params.some((p) => p.in === "query" && p.name === name);
+  }
+  function acceptsBody(action: Action, name: string) {
+    const id = binding(action);
+    return !!id && !!routes.get(id)?.bodyFields.has(name);
   }
   function branch(operation: string, kind: string, spec = root): Action | undefined {
     const id = binding(operation, spec, kind);
@@ -457,6 +476,7 @@ export function client(auth: Auth) {
       volume,
       branch,
       acceptsQuery,
+      acceptsBody,
       canSetTerms,
       root,
       domain: auth.domain,

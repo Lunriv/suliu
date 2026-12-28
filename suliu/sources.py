@@ -1,4 +1,4 @@
-"""U01、U02、U03 应用操作。M02 与 M03 共用用例事务。"""
+"""来源登记、批次接收和读取。接入记录与数据内容在同一事务中写入。"""
 
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal
@@ -19,7 +19,10 @@ from .governance.records import (
 )
 from .model.changes import Change
 from .model.descriptor import Path
+from .model.observations import FieldMapping
+from .model.segments import Segment
 from .model.validation import Predicate
+from .source_progress import progress, receive
 
 
 @dataclass(frozen=True)
@@ -61,8 +64,30 @@ class Sources:
         self.ctx = ctx
         self.confirm = confirm
 
+    def _confirm_binding(self, tx, result, model, observations, mappings):
+        if observations or mappings:
+            require(tx, self.ctx, Use("manage_source_metadata", Target(kind="domain")))
+            if mappings:
+                require(
+                    tx,
+                    self.ctx,
+                    Use(
+                        "describe_revision", Target(kind="revision", ref=model.revision)
+                    ),
+                )
+            ingestion.link_observations(
+                tx, ingestion.domain_of(self.ctx), result, model, observations, mappings
+            )
+        self.confirm(result)
+        return result
+
     def register(
-        self, key: str, contract: UUID, trusted_keys: bool
+        self,
+        key: str,
+        contract: UUID,
+        trusted_keys: bool,
+        observations: tuple[UUID, ...] = (),
+        mappings: tuple[FieldMapping, ...] = (),
     ) -> ingestion.Binding:
         with authorized_transaction(self.db, self.ctx) as tx:
             require(tx, self.ctx, Use("bind", Target(kind="revision", ref=contract)))
@@ -73,13 +98,20 @@ class Sources:
                     "register_source", Target(kind="domain"), trusted_keys=trusted_keys
                 ),
             )
+            model = ingestion.inspect_input(tx, ingestion.domain_of(self.ctx), contract)
             result = ingestion.register_source(
-                tx, self.ctx, basis, key, contract, trusted_keys
+                tx, self.ctx, basis, key, model, trusted_keys
             )
-            self.confirm(result)
-            return result
+            return self._confirm_binding(tx, result, model, observations, mappings)
 
-    def rebind(self, source: UUID, previous: int, contract: UUID) -> ingestion.Binding:
+    def rebind(
+        self,
+        source: UUID,
+        previous: int,
+        contract: UUID,
+        observations: tuple[UUID, ...] = (),
+        mappings: tuple[FieldMapping, ...] = (),
+    ) -> ingestion.Binding:
         with authorized_transaction(self.db, self.ctx) as tx:
             require(tx, self.ctx, Use("bind", Target(kind="revision", ref=contract)))
             basis = require(
@@ -87,9 +119,9 @@ class Sources:
                 self.ctx,
                 Use("rebind", Target(kind="source", ref=source, binding=previous)),
             )
-            result = ingestion.rebind(tx, self.ctx, basis, source, previous, contract)
-            self.confirm(result)
-            return result
+            model = ingestion.inspect_input(tx, ingestion.domain_of(self.ctx), contract)
+            result = ingestion.rebind(tx, self.ctx, basis, source, previous, model)
+            return self._confirm_binding(tx, result, model, observations, mappings)
 
     def submit(
         self,
@@ -100,6 +132,7 @@ class Sources:
         key: str | None,
         change: Change | None = None,
         *,
+        segment: Segment | None = None,
         volumes=(),
         store=None,
     ) -> tuple[ingestion.Submission, bool]:
@@ -135,8 +168,11 @@ class Sources:
                     key,
                     change,
                     tuple(v.digest for v in volumes),
+                    segment,
                 )
                 if created:
+                    if segment:
+                        receive(tx, result, segment)
                     storage.store_submission(tx, result.id, members)
                     if refs:
                         storage.bind_originals(tx, result.id, refs, volumes, versions)
@@ -148,6 +184,22 @@ class Sources:
         finally:
             if refs and not bound:
                 storage.discard_candidates(self.db, store, refs)
+
+    def progress(self, source, revision, generation, partition, limit, cursor):
+        with authorized_transaction(self.db, self.ctx) as tx:
+            require(
+                tx,
+                self.ctx,
+                Use(
+                    "inspect_source_progress",
+                    Target(kind="source", ref=source, binding=revision),
+                ),
+            )
+            result = progress(
+                tx, self.ctx, source, revision, generation, partition, limit, cursor
+            )
+            self.confirm(result)
+            return result
 
     def _receipt(self, tx, submission):
         parents, binding = ingestion.submission_origins(
@@ -308,7 +360,7 @@ class Sources:
         identified=None,
         trail=(),
     ):
-        """共用 U03 固定与核权路径。组合可按实际来源契约定位，单端沿用模型修订。"""
+        """沿用查询的输入绑定和授权流程。组合可按来源契约定位，单端沿用模型修订。"""
         if isinstance(target, SourceTarget):
             fixed, projection = self.resolve_in(
                 tx,
@@ -351,7 +403,7 @@ class Sources:
         recipient: str | None = None,
         revision: UUID | None = None,
     ) -> tuple[Result, Projection | None]:
-        """U03 只产生临时结果。需要发放的用例可在本事务继续核验。"""
+        """求值只产生临时结果。请求交付时可在本事务内继续核验。"""
         fixed, projection = self.prepare_in(tx, target, plan, recipient, revision)
         role = "source" if isinstance(target, SourceTarget) else "dataset"
         return self.evaluate_fixed(tx, plan, fixed, projection, role, 0)

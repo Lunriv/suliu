@@ -23,12 +23,13 @@ import { Govern } from "./govern";
 import { type CalculationEntry, Calculate, canCalculate } from "./calculate";
 import { Operations, canOperate } from "./operations";
 import { Analysis, canAnalyze } from "./analysis";
+import type { ProfileEntry } from "./profile";
 import "./style.css";
 import "./studio.css";
 
 const pages = [
-  { name: "模型与接入", icon: Boxes, sub: "定义数据结构，绑定来源并核对提交。" },
-  { name: "数据探索", icon: Database, sub: "查询来源切面、数据集或固定内容版，按时间复核历史并查证交付。" },
+  { name: "模型与接入", icon: Boxes, sub: "核对来源结构，定义模型，绑定来源并确认接收情况。" },
+  { name: "数据探索", icon: Database, sub: "按含义查找数据，核对字段与可用范围，或用已知引用直接读取。" },
   { name: "追溯与治理", icon: GitFork, sub: "核对实际依赖、交付去向和撤回范围。" },
   { name: "清洗与转换", icon: Workflow, sub: "配置步骤，按需取用各个输出并核对实际范围。", allowed: canCalculate },
   { name: "运行与反馈", icon: Activity, sub: "核对任务、用量、回传材料和连续供应的实际进度。", allowed: canOperate },
@@ -150,8 +151,8 @@ function Connection({ connect }: { connect: (a: Auth, c: Client) => void }) {
 }
 
 function App() {
-  const [{ page, delivery, calculation }, open] = useState<{
-    page: number; delivery?: string; calculation?: CalculationEntry;
+  const [{ page, delivery, calculation, profile }, open] = useState<{
+    page: number; delivery?: string; calculation?: CalculationEntry; profile?: ProfileEntry;
   }>({ page: 1 });
   const [auth, setAuth] = useState<Auth>();
   const [api, setApi] = useState<Client>();
@@ -163,6 +164,9 @@ function App() {
   }
   function calculate(entry: CalculationEntry) {
     open({ page: 3, calculation: entry });
+  }
+  function compareProfiles(entry: ProfileEntry) {
+    open({ page: 5, profile: entry });
   }
   function exit() {
     session.current++;
@@ -247,11 +251,11 @@ function App() {
               {api && (
                 <div key={session.current}>
                   {active === 0 && <Intake api={api} />}
-                  {active === 1 && <Explore api={api} verify={verify} calculate={calculate} />}
-                  {active === 2 && <Govern api={api} initial={delivery ?? ""} />}
+                  {active === 1 && <Explore api={api} verify={verify} calculate={calculate} compareProfiles={compareProfiles} />}
+                  {active === 2 && <Govern api={api} initial={delivery ?? ""} compareProfiles={compareProfiles} />}
                   {active === 3 && <Calculate api={api} verify={verify} entry={calculation} />}
                   {active === 4 && <Operations api={api} verify={verify} calculate={calculate} />}
-                  {active === 5 && <Analysis api={api} verify={verify} />}
+                  {active === 5 && <Analysis api={api} verify={verify} initial={profile} />}
                 </div>
               )}
             </>

@@ -1,4 +1,4 @@
-"""U01 定义登记、比较与签发的 HTTP 适配。"""
+"""定义登记、比较与签发的 HTTP 接口。"""
 
 from typing import Annotated
 from uuid import UUID

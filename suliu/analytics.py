@@ -1,4 +1,4 @@
-"""U09 将 M05 的观察要求交给 U03，固定有权测量、独立材料与发现采纳。"""
+"""解析获准分析的输入，核对独立证据并记录发现的采纳决定。"""
 
 from uuid import UUID
 
@@ -474,15 +474,82 @@ def _status(tx, selection, current):
     return "active"
 
 
+def _finding_revision(observations, finding, revision):
+    tx, ctx = observations.tx, observations.ctx
+    authorize(tx, ctx, "analyze")
+    records.find(tx, ctx, finding)
+    selected, current = records.versions(tx, finding, revision)
+    return selected, current, _status(tx, selected, current)
+
+
+def finding_value(observations, finding, revision, delivery):
+    """查核特定修订和一次实发。查证本身不交付判断，不将不同重发的回执拼在一起。"""
+    from . import feedback, queries
+
+    tx, ctx = observations.tx, observations.ctx
+    selected, current, status = _finding_revision(observations, finding, revision)
+    for ref, (assessment, _) in selected.members.items():
+        claim = records.claim(tx, ctx, ref)
+        for fact in records.evidence(tx, assessment):
+            observations.restore_plan(claim.method, fact)
+
+    levels = set()
+    limitations = ["no_causal_inference"]
+    if delivery is None:
+        limitations.append("no_delivery_selected")
+    else:
+        detail = queries.verify_in(tx, ctx, delivery)
+        if detail.get("processing") != "finding":
+            raise CalculationError("not_found")
+        basis = tx.execute(
+            "SELECT query_basis->'basis' FROM service.handoff WHERE id=%s", (delivery,)
+        ).fetchone()[0]
+        if (
+            basis["findingRef"] != str(finding)
+            or basis["revision"] != revision
+            or basis["method"] != "finding_revision"
+        ):
+            raise CalculationError("not_found")
+        supplied = {o["claim"] for o in basis["outputs"] if o["supplied"]}
+        if not all(
+            str(k) in supplied
+            for k, (_, required) in selected.members.items()
+            if required
+        ):
+            limitations.append("judgment_not_supplied")
+        elif detail["evidence"] == "L0":
+            levels.add("L0")
+            proof = feedback.evidence(tx, ctx, delivery, complete=True)
+            levels.update(proof.get("verified", ()))
+        else:
+            limitations.append("delivery_unconfirmed")
+        if not levels - {"L0"}:
+            limitations.append("no_verified_feedback")
+    return {
+        "findingRef": finding,
+        "revision": revision,
+        "currentRevision": current.revision,
+        "status": status,
+        "adopted": selected.decision == "adopt",
+        "deliveryRef": delivery,
+        "limitations": limitations,
+        **{
+            key: "verified" if level in levels else "unknown"
+            for key, level in (
+                ("delivered", "L0"),
+                ("received", "L1"),
+                ("used", "L2"),
+                ("outcome", "L3"),
+            )
+        },
+    }
+
+
 def describe_finding(observations: Observations, finding, revision, *, for_claim=None):
     from .analytics_calculation import FindingRef, may_evaluate, structured
 
     tx, ctx = observations.tx, observations.ctx
-    authorize(tx, ctx, "analyze")
-    records.find(tx, ctx, finding)
-    selected = records.revision(tx, finding, revision)
-    current = records.revision(tx, finding)
-    status = _status(tx, selected, current)
+    selected, current, status = _finding_revision(observations, finding, revision)
     if for_claim and for_claim not in selected.members:
         raise CalculationError("not_found")
     computable = status == "active" and (for_claim is not None or may_evaluate(tx, ctx))
@@ -567,8 +634,7 @@ def review_finding(tx, ctx, evidence):
     ref = UUID(evidence["findingRef"])
     if not records.guard_delivery(tx, ctx, ref, evidence["revision"]):
         raise Denied(Use("analyze", Target(kind="domain")), "finding_changed")
-    selected = records.revision(tx, ref, evidence["revision"])
-    current = records.revision(tx, ref)
+    selected, current = records.versions(tx, ref, evidence["revision"])
     if (
         evidence["currentRevision"] != current.revision
         or evidence["status"] != _status(tx, selected, current)

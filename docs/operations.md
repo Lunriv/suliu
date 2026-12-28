@@ -69,12 +69,24 @@
 
 对照全量求值时，使用同一输入切面、计算定义和参数，将要核对的端改为行内输出后提交 `POST /evaluations`。应一起核对覆盖性、重复成员和完整结果。删除最后一个成员后，已证的完整空集仍有输出定位。
 
+### 变化、维护预览与历史补算
+
+先从[来源进度](ingress.md#按分区接收和恢复)核对哪些区间已收到。再用下列操作查证哪些内容已被采用，哪些计算实际需要更新。来源进度、数据集采用、任务进度和正式供应各有独立依据。
+
+1. 请求 `GET /datasets/{id}/changes`（`inspectDatasetChanges`）。带上分区 `scopeKey` 或具体选择 `selection`，默认对照该选择的直接前版。可用 `previous` 指定同一分区更早的选择。需要域的 `trace` 和目标的 `verify_quality`。有 `inspect_work` 时，`impact` 和 `refreshed` 分别列出仍跟随旧选择和已经跟随新选择的本方维护端。结果带 `truncated` 时只覆盖所列范围。
+2. 需要核实结构或语义变化时，根据两版 `modelRevision` 按模型授权使用 `compareRevisions`。数据集的 `modelChanged` 只表示引用变更。接入端的结构观察、正式修订和消费者兼容性需要分别核对。
+3. 向 `POST /tasks/maintenance-preview`（`previewMaintenance`）提交与首次维护相同的请求。继续原任务时同时带上 `taskRef` 和最近的 `expectedRun`。预览需要 `register_work`、`inspect_work` 和对应输入及目标权限。逐端查看 `action`、`reason`、跟随的分区数和可说明的依赖路径。横跨多个分区的端会按全部依赖判定。此时不执行成员计算，不预留费用，也不创建任务、结果或交付。正式提交仍会核对当前条件。
+4. 用 `GET /tasks/{id}/runs`（`listWorkRuns`）按运行序号从新到旧查证。把 `nextBefore` 原样传入下一页的 `before`。每次运行分别返回确认端数、复用端数、尝试次数和各计量单位下的预留与实结数。空 `usage` 表示没有计量记录，`pending` 非零表示仍有用量未决。按 `runRef` 查明细及当前可领取的输出。
+5. 如需核对某个已确认维护端，向 `POST /runs/{id}/recomputations`（`recomputeRun`）提交原 `port`、新的 `expiresAt` 和可选的 `deadline`。平台按原运行固定的输入、虚拟依赖和计算定义另行执行，重新核权和计量，只保留独立结果。按新旧运行分别领取，核对两份交付凭据、输出结构和完整成员。有序结果须保持顺序，无序结果须保留重复次数。截断或不可领取时不能证明完整相等。
+
+`asOf` 是观察时点，`adoptedAt` 是该版采用时间，`oldestReceipt` 和 `newestReceipt` 来自实际来源接收记录。没有依据时保留空值。接收时间不能代替来源事件时间。质量使用采用时留下的判断。仅在两版模型、质量要求和用途一致，覆盖完整且已知分母相同并非空时，才可能给出 `qualityComparable=true`。判断本身不代表当前用途已获放行。
+
 ## 额度和实际用量
 
 具备 `manage_budget` 时可用 `POST /budgets` 创建周期额度，`GET /budgets/{budgetRef}` 查余额。给出 `kind`、`unit`、`startsAt`、`endsAt`、`ceiling` 和 `basis`。限制到责任主体时补 `subject`。小数用十进制字符串，超出 PostgreSQL `numeric` 表示范围时返回 422 `invalid_usage`，原账目保持不变。所有正在生效的组织、域、用途及责任主体限制同时适用。调整时向 `POST /budgets/{budgetRef}/changes` 发送 `expectedRevision`、新上限、依据及适用的并发上限。预算修订保留实耗与预留，余额可为负。
 
 * `evaluation` 限制工作任务的 `evaluations`。已开通时按请求顺序逐端预留，进入求值后计一次。准备阶段未通过、未开始的取消和直接复用都释放占用。额度耗尽时，先核实当前维护端能否直接复用。碰到首个需计算且额度不足的端时，该端及后续端一起延期。未开通计量的普通任务不建账。
-* `exploration` 用于额外探索。每种计量单位都需有效额度和 `maxConcurrency`。观察本数据库其他客户端的活跃数，达到上限或无法可靠观察时返回 `load_high`。
+* `exploration` 用于[数据画像](intelligence.md#从变化生成待核问题)与主动探索。每种计量单位都需有效额度和 `maxConcurrency`。观察本数据库其他客户端的活跃数，达到上限或无法可靠观察时返回 `load_high`。画像的 `workRefs` 只列本次新计量的工作，复用时从各画像的 `workRef` 查原费用。
 
 平台内已核权的执行用例用 `reserve(tx, ctx, work_ref, upper_bound)` 一次预留全部单位。传入单位到非负 `Decimal` 的映射。若抛出 `BudgetError`，可在同一事务记录延期，未获全额预留时不会部分扣费。已知用量调用 `settle(tx, ctx, work_ref, actual, evidence)`，显式零表示释放，暂时未知的单位保持 `pending`，取得依据后单独结算。结算时沿用预留时的身份、域、用途和范围。重交使用相同依据，不能覆盖已结算的金额。
 

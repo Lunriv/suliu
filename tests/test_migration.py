@@ -316,6 +316,13 @@ def test_independent_scope_and_optional_extension(client, db):
         },
     )
     migrate(client, x, left, first, new)
+    found = get(client, "catalog/search", kind="dataset", token="viewer", q="v")
+    assert {
+        (hit["description"]["scopeKey"], hit["revision"]) for hit in found["items"]
+    } == {("left", new), ("right", old)}
+    assert not get(
+        client, "catalog/search", kind="dataset", token="viewer", q="optional"
+    )["items"]
     for scope, expected in (("left", new), ("right", old)):
         spec = get(
             client,

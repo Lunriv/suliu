@@ -1,4 +1,4 @@
-"""U09 主动探索。先筛选与预留，再取实际观察；模型、定时任务和外发推送都非前提。"""
+"""筛选探索问题，预留预算，再对选中的范围取数验证。"""
 
 from dataclasses import dataclass
 from decimal import Decimal
@@ -36,11 +36,11 @@ class Schedule:
     columns: dict | None = None
     identity: tuple | None = None
     previous: UUID | None = None
+    version: str = EXPLORATION_VERSION
 
     def reservation(self, ctx, capacity):
         question = digest(
-            audience(ctx)
-            | {"question": self.definition, "version": EXPLORATION_VERSION}
+            audience(ctx) | {"question": self.definition, "version": self.version}
         )
         scope = digest([p.key for p in self.plans])
         unique = {p.key: p for p in self.plans}
@@ -71,15 +71,21 @@ class Ticket:
     suggestion: Suggestion | None = None
 
 
-def _metadata(tx, sources, item):
+def metadata(tx, sources, item):
     ctx = sources.ctx
     if isinstance(item.target, Reference):
-        _, model, decision, _ = queries.describe_target(
+        source, model, decision, _ = queries.describe_target(
             tx, ctx, item.target.ref, item.revision
         )
+        identified = source, model
     else:
+        identified = managed.identify(tx, ctx, item.address)
         _, model, decision = managed.describe(
-            tx, ctx, item.address, sources.db.settings.max_members
+            tx,
+            ctx,
+            item.address,
+            sources.db.settings.max_members,
+            identified=identified,
         )
         if item.revision and item.revision != model.revision:
             raise CalculationError("version_conflict")
@@ -87,14 +93,23 @@ def _metadata(tx, sources, item):
     allowed = grant.project & grant.describe & grant.disclose
     if grant.recipient != ctx.identity.response_recipient:
         allowed = frozenset()
-    return model.descriptor, allowed
+    return model.descriptor, allowed, identified
 
 
-def _family(pending):
+def family(pending):
     target = pending.item.target
     if isinstance(target, Reference):
         return str(pending.fixed.source)
     return str(target.dataset if isinstance(target, Content) else target.ref)
+
+
+def check_reference(active, reference):
+    if (
+        reference.item.role != active.item.role
+        or reference.item.revision != active.item.revision
+        or family(reference) != family(active)
+    ):
+        raise CalculationError("incompatible_input")
 
 
 def _stop(reason, reopen, *, ref=None):
@@ -113,6 +128,10 @@ def reserve_in(observations, body):
     plan = _plan(observations, body)
     if not isinstance(plan, Schedule):
         return plan
+    return admit(observations, plan)
+
+
+def admit(observations, plan):
     tx, ctx = observations.tx, observations.ctx
     basis = plan.reservation(ctx, tx.settings.max_members)
     # 原尝试若异常退出，只有计量方已核完所有单位，才可再取相同切面。
@@ -132,7 +151,7 @@ def reserve_in(observations, body):
             plan.decision,
             basis.question,
             basis.scope,
-            EXPLORATION_VERSION,
+            plan.version,
             Jsonb(
                 {
                     "definition": plan.definition,
@@ -173,8 +192,8 @@ def reserve_in(observations, body):
     )
 
 
-def _acquire(tx, ticket):
-    # M08 手工账务查证也锁定同一工作。等锁后另查实耗，防止覆盖已核费用。
+def acquire(tx, ticket):
+    # 人工核账会锁定同一任务，取得锁后需重读实耗，避免覆盖已核定的费用。
     row = tx.execute(
         """SELECT m.work_id FROM runtime.meter m JOIN analytics.exploration e ON e.work_id=m.work_id
            WHERE e.id=%s AND m.work_id=%s AND e.state='reserved' FOR UPDATE OF m,e""",
@@ -198,8 +217,8 @@ def _cost(observations):
 
 
 def interrupted(tx, observations, ticket):
-    """查询事务已回滚。未完成的读取没有可靠总量，保留原预留，交 M08 查证。"""
-    if not _acquire(tx, ticket):
+    """查询已回滚。读取未完成时无法确定总量，保留原额度等待核账。"""
+    if not acquire(tx, ticket):
         return
     uncertain = observations.read_pending
     if not uncertain:
@@ -221,16 +240,7 @@ def interrupted(tx, observations, ticket):
     )
 
 
-def _finish(
-    observations,
-    ticket,
-    candidates,
-    validation,
-    reason,
-    *,
-    material=None,
-    limitations=(),
-):
+def complete(observations, ticket, reason, evidence, assessment=None):
     tx = observations.tx
     ref, work = ticket.ref, ticket.work
     reopen = "new_slice_or_method"
@@ -242,6 +252,29 @@ def _finish(
         {k: Decimal(v) for k, v in cost.items()},
         f"exploration/{ref}",
     )
+    evidence = evidence | {
+        "cost": cost,
+        "reads": [str(o.prior.ref) for o in observations.inputs],
+    }
+    tx.execute(
+        """UPDATE analytics.exploration SET state='observed',
+           reason=%s,reopen=%s,observations=observations||%s,assessment_id=%s WHERE id=%s""",
+        (reason, reopen, Jsonb(evidence), assessment, ref),
+    )
+    return cost
+
+
+def _finish(
+    observations,
+    ticket,
+    candidates,
+    validation,
+    reason,
+    *,
+    material=None,
+    limitations=(),
+):
+    ref, work = ticket.ref, ticket.work
     assessment = validation.get("assessmentRef") if validation else None
     evidence = {
         "material": material,
@@ -253,21 +286,15 @@ def _finish(
             }
             for entry in candidates
         ],
-        "cost": cost,
-        "reads": [str(o.prior.ref) for o in observations.inputs],
     }
-    tx.execute(
-        """UPDATE analytics.exploration SET state='observed',
-           reason=%s,reopen=%s,observations=observations||%s,assessment_id=%s WHERE id=%s""",
-        (reason, reopen, Jsonb(evidence), assessment, ref),
-    )
+    cost = complete(observations, ticket, reason, evidence, assessment)
     return (
         {
             "explorationRef": ref,
             "workRef": work,
             "state": "observed" if candidates else "stopped",
             "reason": reason,
-            "reopen": reopen,
+            "reopen": "new_slice_or_method",
             "cost": cost,
             "result": candidates,
             "validation": validation,
@@ -408,7 +435,7 @@ def _plan(observations: analytics.Observations, body):
     authorize(tx, ctx, "analyze")
     if body.claim_ref:
         return _check_claim(observations, body, decision)
-    descriptor, allowed = _metadata(tx, sources, body.inputs[0])
+    descriptor, allowed, identified = metadata(tx, sources, body.inputs[0])
     available = features(descriptor, allowed, body.paths)
     if not available:
         return _stop("no_eligible_fields", "eligible_definition")
@@ -427,18 +454,13 @@ def _plan(observations: analytics.Observations, body):
     paths = {name: f.path for name, f in columns.items()}
     if identity:
         paths["identity"] = identity
-    active = prepare(tx, sources, body.inputs[0], paths)
+    active = prepare(tx, sources, body.inputs[0], paths, identified=identified)
     plans = [active]
     reference = None
     held = None
     if body.reference:
         reference = prepare(tx, sources, body.reference, paths)
-        if (
-            reference.item.role != active.item.role
-            or reference.item.revision != active.item.revision
-            or _family(reference) != _family(active)
-        ):
-            raise CalculationError("incompatible_input")
+        check_reference(active, reference)
         plans.append(reference)
     extra = []
     if body.confirmation:
@@ -448,7 +470,7 @@ def _plan(observations: analytics.Observations, body):
         if len(columns) > 1:
             extra.append(active)
     definition = {
-        "family": _family(active),
+        "family": family(active),
         "version": str(active.item.revision),
         "features": [{"path": list(f.path), "kind": f.kind} for f in available],
         "reference": bool(reference),
@@ -460,7 +482,7 @@ def _plan(observations: analytics.Observations, body):
 
 def explore_in(observations: analytics.Observations, body, ticket):
     tx, ctx = observations.tx, observations.ctx
-    if not _acquire(tx, ticket):
+    if not acquire(tx, ticket):
         raise CalculationError("version_conflict")
     plan = _plan(observations, body)
     if (

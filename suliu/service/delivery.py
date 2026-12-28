@@ -4,12 +4,12 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from ..computation.plan import Result
+from ..computation.plan import Result, ResultBasis
 from ..database import Session
 from ..model.descriptor import DataDescriptor
 
 
-def _basis(result: Result, descriptor: DataDescriptor):
+def _basis(result: ResultBasis, descriptor: DataDescriptor):
     bound = result.bound
     read = result.read
     fixed = read.slice
@@ -183,7 +183,7 @@ def virtual_inputs(segments):
     return result
 
 
-def processed_input(result: Result) -> list[dict]:
+def processed_input(result: ResultBasis) -> list[dict]:
     return _basis(result, result.descriptor)[2]
 
 
@@ -380,6 +380,19 @@ def observe(tx: Session, ref: UUID, interruption: str | None, sent: int):
                       WHERE id=%s""",
             (interruption, sent, ref),
         )
+
+
+def bind_destination(tx, ref, observation, version, fields, decision):
+    return (
+        tx.execute(
+            """INSERT INTO service.delivery_destination
+           (delivery_id, observation_id, dataset_version, field_mappings, decision_id)
+           VALUES (%s,%s,%s,%s,%s) ON CONFLICT (delivery_id) DO NOTHING
+           RETURNING delivery_id""",
+            (ref, observation, version, Jsonb(fields), decision),
+        ).fetchone()
+        is not None
+    )
 
 
 def lookup(tx: Session, ref: UUID):

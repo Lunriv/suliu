@@ -1,4 +1,4 @@
-"""U06 正式发布；查证只读取原选择，不重新求值。"""
+"""正式发布与历史核查。查证时读取原选择，无需重新求值。"""
 
 from typing import Annotated, Literal
 from uuid import UUID

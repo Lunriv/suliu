@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import { Play } from "lucide-react";
-import { type ApiError, type Client, pathName } from "./api";
+import { type ApiError, type Client, type Path, pathName } from "./api";
 import {
   type Adoption, type Choices, type Definition, type Description, type Evaluated, type Evaluation,
   type Horizon, type Output, type Parameter, type Scalar, type Take,
@@ -12,14 +12,24 @@ import { type Change, type Options, Choice, Integer, Paths, Text, Toggle, typeLa
 import { type WorkspaceProps, EvaluationResult } from "./results";
 import { type Terms, completeTerms, OptionalTerms } from "./terms";
 import { Count, Raw, Ref, useTask } from "./ui";
+import type { Ticket } from "./replay";
 
 type Editor<T> = { value: T; onChange: Change<T> };
-type Ticket = { taskRef: string; runRef: string; status: string; runNumber: number };
 type Virtual = {
   dataset: string; selection: string; content: string; requirement: string; decision: string; adoptedAt: string;
 };
 type Method = "query" | "evaluate" | "work" | "virtual";
 type Job = { action: "evaluate" | "maintain"; workKey?: string; expiresAt: string; deadline?: string; task?: string; run?: string };
+const previewAction = ["register_work", "previewMaintenance"] as const;
+const reasons = {
+  initial: "首次维护", unchanged: "依据未变", changed_inputs: "输入变化", changed_calculation: "计算变化",
+  changed_output: "输出要求变化", no_reusable_result: "未找到可复用结果",
+};
+type Plan = { ports: {
+  port: string; dataset: string; scopeKey: string | null; previous: string | null;
+  action: "reuse" | "recompute"; reason: keyof typeof reasons; trackedPartitions: number;
+  inputs: { role: string; ordinal: number; scopeKey: string | null; dynamic: boolean; paths: Path[] }[];
+}[] };
 
 const initialTarget = (): Adoption => ({ dataset: "", previous: null });
 const time = "请填写带时区的时间";
@@ -118,24 +128,45 @@ function Consistency({ value, onChange }: Editor<Horizon>) {
   </details>;
 }
 
-function WorkOptions({ value, onChange }: Editor<Job>) {
+function WorkOptions({ value, onChange, api }: Editor<Job> & { api: Client }) {
   const edit = (patch: Partial<Job>) => onChange({ ...value, ...patch });
   return <div className="entry-main">
     <div className="fields">
-      <Choice title="任务类型" value={value.action} options={{ evaluate: "单次计算", maintain: "持续维护" }}
-        onChange={(action) => edit({ action, task: undefined, run: undefined })} />
+      {api.has("adopt") && <Choice title="任务类型" value={value.action} options={{ evaluate: "单次计算", maintain: "持续维护" }}
+        onChange={(action) => edit({ action, task: undefined, run: undefined })} />}
       {!value.task && <Text title="委托键（用于查回原任务）" value={value.workKey} onChange={(s) => edit({ workKey: s || undefined })} />}
       <Text title="任务结果保留至" value={value.expiresAt} required placeholder={time} onChange={(expiresAt) => edit({ expiresAt })} />
       <Text title="完成期限（可选）" value={value.deadline} placeholder={time} onChange={(s) => edit({ deadline: s || undefined })} />
     </div>
     {value.action === "maintain" && <>
       <p>每个输出需有独立的采用目标。继续维护时填写原任务与预期运行。</p>
-      <div className="fields">
-        <Text title="原任务引用" value={value.task} onChange={(s) => edit({ task: s || undefined })} />
+      {api.permits(["register_work", "repeatWork"]) && <div className="fields">
+        <Text title="原任务引用" value={value.task} onChange={(s) => edit({ task: s || undefined, run: undefined })} />
         {value.task && <Text title="预期运行引用" required value={value.run} onChange={(run) => edit({ run })} />}
-      </div>
+      </div>}
     </>}
   </div>;
+}
+
+function MaintenancePlan({ ports }: Plan) {
+  const changed = ports.filter((p) => p.action === "recompute").length;
+  return <section className="entry-main">
+    <h3>维护预览 <Count>重算 {changed} · 复用 {ports.length - changed}</Count></h3>
+    <small>预览不提交任务或预留额度。实际执行时会重新核对输入、采用选择和权限。</small>
+    {ports.map((p) => <div className="notice" key={p.port}>
+      <div className="row">
+        <strong>{p.port}{p.scopeKey && " · 分区 " + p.scopeKey}</strong>
+        <Count>{p.action === "reuse" ? "复用" : "重算"} · {reasons[p.reason]}</Count>
+      </div>
+      <Ref name="目标数据集" value={p.dataset} />
+      {p.previous && <Ref name="预期前次采用" value={p.previous} />}
+      <p>跟踪当前选择的分区 · {p.trackedPartitions}</p>
+      {p.inputs.map((s, i) => <div key={i} className="input-trail">
+        <strong>{sourceName(s)} · {s.dynamic ? "随当前选择" : "按指定输入"}{s.scopeKey && " · " + s.scopeKey}</strong>
+        {!!s.paths.length && <p>可见依赖 · {s.paths.map(pathName).join("、")}</p>}
+      </div>)}
+    </div>)}
+  </section>;
 }
 
 type ExecuteProps = WorkspaceProps & {
@@ -166,6 +197,7 @@ export function Execute({ api, verify, source, draftInputs, locate, denied, choi
   const [feedback, setFeedback] = useState<Terms>();
   const [confirmed, confirm] = useState(false);
   const task = useTask<Evaluated | Ticket | Virtual>(denied);
+  const preview = useTask<Plan>(denied);
   const items: Output[] = managed ? source.outputs : source.outputs.map((o) => draftOutput(source, o));
   const takes = choices.filter((t): t is Take => !!t);
   const requested = items.filter((_, i) => !!choices[i]);
@@ -178,6 +210,7 @@ export function Execute({ api, verify, source, draftInputs, locate, denied, choi
   const bindings = draftInputs ?? wires;
   useLayoutEffect(() => {
     task.clear();
+    preview.clear();
     confirm(false);
     if (!offerTerms) setFeedback(undefined);
   }, [source, choices, params, bindings, method, policy, independent, target, job, pairs, feedback, offerTerms]);
@@ -189,26 +222,33 @@ export function Execute({ api, verify, source, draftInputs, locate, denied, choi
     setChoices(choices.map((t) => t && { key: t.key, mode: "inline" }));
   }
   function build(): Evaluation {
+    if (method === "work" && job.action === "maintain" && takes.some((t) => t.mode !== "adopt"))
+      throw new Error("持续维护需要每个输出分别采用到一个目标");
     if (takes.some((t) => t.mode === "adopt" && !(t.adopt?.dataset && t.adopt.requirement)))
       throw new Error("每个采用端都要填写目标数据集和质量要求修订");
     const request = invocation(needs, bindings.inputs, params, takes, policy, independent);
     const args = { ...request, combinations: relationUses(pairs, request.inputs, api.domain) };
     return managed ? { revision: source.revision, ...args } : { definition: source, ...args };
   }
+  function workRequest(evaluation: Evaluation) {
+    const { task: taskRef, run, action, workKey, expiresAt, deadline } = job;
+    return {
+      action, evaluation, expiresAt, deadline, taskRef,
+      expectedRun: taskRef ? run : undefined, workKey: taskRef ? undefined : workKey,
+    };
+  }
   function run() {
+    preview.clear();
     task.run(async () => {
       const evaluation = build();
       switch (method) {
         case "query": return api.call([action, "query"], { kind: "calculation", evaluation, feedback });
         case "evaluate": return api.call([action, "evaluate"], { evaluation, feedback });
         case "work": {
-          if (job.action === "maintain" && takes.some((t) => t.mode !== "adopt"))
-            throw new Error("持续维护需要每个输出分别采用到一个目标");
-          const { task: ref, run: expectedRun, ...timing } = job;
-          if (ref) return api.call(["register_work", "repeatWork"], {
-            evaluation, expectedRun, expiresAt: job.expiresAt, deadline: job.deadline,
-          }, { id: ref });
-          return api.call(["register_work", "registerWork"], { evaluation, ...timing });
+          const request = workRequest(evaluation);
+          if (!request.taskRef) return api.call(["register_work", "registerWork"], request);
+          const { expectedRun, expiresAt, deadline } = request;
+          return api.call(["register_work", "repeatWork"], { evaluation, expectedRun, expiresAt, deadline }, request.taskRef);
         }
         case "virtual": {
           if (takes.length !== 1) throw new Error("登记虚拟选择时请只选一个输出");
@@ -235,7 +275,7 @@ export function Execute({ api, verify, source, draftInputs, locate, denied, choi
     </section>
     {managed && <BindingsEditor key={JSON.stringify(needs.inputs.map((s) => s.source))} api={api}
       slots={needs.inputs} value={wires} onChange={setWires} resultInput={resultInput} />}
-    <form className="panel" onSubmit={(e) => { e.preventDefault(); if (!unsafe && !task.busy) run(); }}>
+    <form className="panel" onSubmit={(e) => { e.preventDefault(); if (!unsafe && !task.busy && !preview.busy) run(); }}>
       {needs.parameters.length > 0 && <h2>本次参数</h2>}
       {needs.parameters.map((p) => <Argument key={p.key} parameter={p}
         value={Object.hasOwn(params, p.key) ? params[p.key] : undefined}
@@ -243,7 +283,7 @@ export function Execute({ api, verify, source, draftInputs, locate, denied, choi
       <Consistency value={policy} onChange={setPolicy} />
       <Combinations value={pairs} onChange={setPairs} inputs={bindings.inputs} hints={bindings.hints}
         slots={needs.inputs} domain={api.domain} />
-      {method === "work" && <WorkOptions value={job} onChange={setJob} />}
+      {method === "work" && <WorkOptions value={job} onChange={setJob} api={api} />}
       {method === "virtual" && <>
         <p>选定一个输出，读取时再按输入选择求值。固定内容版不会跟随数据集换版。</p>
         <TargetFields value={target} onChange={setTarget} />
@@ -256,10 +296,19 @@ export function Execute({ api, verify, source, draftInputs, locate, denied, choi
         <small>直接返回会交付正文。仅有预览时，改选保留或采用将发起一次新求值。</small>
       </>}
       {offerTerms && <OptionalTerms value={feedback} onChange={setFeedback} />}
+      {method === "work" && job.action === "maintain" && api.has("inspect_work") && api.permits(previewAction) && <>
+        <div><button type="button" disabled={!takes.length || task.busy || preview.busy || !!result}
+          onClick={(e) => {
+            if (!e.currentTarget.form?.reportValidity()) return;
+            preview.run(async () => api.call(previewAction, workRequest(build())));
+          }}>预览维护范围</button></div>
+        {preview.status}
+        {preview.data && <MaintenancePlan {...preview.data} />}
+      </>}
       {committing && <Toggle title={adoption ? "确认按指定前版采用所选结果" : "确认更新虚拟选择"} value={confirmed} onChange={confirm} />}
       {method === "work" && <small>后台运行会按预算计量。进度只提供定位，领取需另外核权。</small>}
       <div className="row">
-        <button className="primary" disabled={unsafe || task.busy}><Play />
+        <button className="primary" disabled={unsafe || task.busy || preview.busy}><Play />
           {method === "query" ? "运行临时查询" : method === "evaluate" ? "执行求值" :
             method === "work" ? job.task ? "继续维护" : "提交后台任务" : "确认登记虚拟选择"}
         </button>

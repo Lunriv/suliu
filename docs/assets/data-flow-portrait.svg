@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="568" viewBox="0 0 480 568" role="img" aria-labelledby="title">
+  <title id="title">数据流转与反馈 · Data flow and feedback</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="4.5" markerHeight="4.5" orient="auto">
+      <path fill="#1d6b66" d="M1 1 11 6 1 11Z"/>
+    </marker>
+    <marker id="revise" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="4.5" markerHeight="4.5" orient="auto">
+      <path fill="#b84022" d="M1 1 11 6 1 11Z"/>
+    </marker>
+    <style>
+      text { font:600 21px "Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; text-anchor:middle; fill:#143f41; }
+      .en { font:16px "Segoe UI","Helvetica Neue",Arial,sans-serif; fill:#456566; }
+      .wire { fill:none; stroke:#1d6b66; stroke-width:2.6; marker-end:url(#arrow); }
+      .feedback { fill:none; stroke:#b84022; stroke-width:2.6; stroke-dasharray:6 5; marker-end:url(#revise); }
+      .step { fill:#e0eee6; stroke:#27645f; stroke-width:1.4; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="478" height="566" fill="#faf9f3" rx="12" stroke="#d8dfd4"/>
+  <g class="wire">
+    <path d="M143 79v34"/>
+    <path d="M143 184v17q0 10-10 10H84q-10 0-10 10v18"/>
+    <path d="M143 184v17q0 10 10 10h55q10 0 10 10v18"/>
+    <path d="M74 316v19q0 10 10 10h49q10 0 10 10v17"/>
+    <path d="M218 316v19q0 10-10 10h-55q-10 0-10 10"/>
+    <path d="M143 438v43"/>
+    <path d="M235 143h63q14 0 14-14V71q0-14 14-14h28"/>
+    <path d="M392 109v127"/>
+  </g>
+  <g class="feedback">
+    <path d="M235 509h127"/>
+    <path d="M392 439V320"/>
+    <path d="M343 276h-26q-14 0-14-14v-83q0-14-14-14h-53"/>
+  </g>
+  <g stroke="#143f41" stroke-width="2.2" fill="#b3d9ce">
+    <path d="M125 32v15c0 9 36 9 36 0V32Z"/>
+    <ellipse cx="143" cy="32" rx="18" ry="7" fill="#faf9f3"/>
+    <path d="M125 39c0 9 36 9 36 0" fill="none"/>
+  </g>
+  <text x="143" y="76">来源 · Sources</text>
+  <rect class="step" x="54" y="120" width="178" height="64" rx="9"/>
+  <text x="143" y="147">数据版本</text>
+  <text class="en" x="143" y="170">Versions</text>
+  <rect class="step" x="14" y="245" width="120" height="66" rx="9"/>
+  <text x="74" y="273">直接查询</text>
+  <text class="en" x="74" y="296">Direct query</text>
+  <rect class="step" x="154" y="245" width="128" height="66" rx="9"/>
+  <text x="218" y="273">正式供应</text>
+  <text class="en" x="218" y="296">Release</text>
+  <rect class="step" x="54" y="378" width="178" height="60" rx="9"/>
+  <text x="143" y="403">受控交付</text>
+  <text class="en" x="143" y="426">Delivery</text>
+  <text x="143" y="512">应用与 AI</text>
+  <text class="en" x="143" y="536">Clients</text>
+  <path stroke="#143f41" stroke-linecap="round" stroke-width="2.4" fill="#b3d9ce"
+        d="M371 55h42m-39 0V44h7v11m8 0V37h7v18m8 0V27h7v28"/>
+  <text x="392" y="80">计算与分析</text>
+  <text class="en" x="392" y="102">Compute &amp; analyze</text>
+  <text x="392" y="273">复核修订</text>
+  <text class="en" x="392" y="295">Review</text>
+  <circle cx="392" cy="505" r="15" fill="#c24e2d"/>
+  <path d="m385 504 5 5 9-10" stroke="#fff" stroke-width="3" fill="none"/>
+  <text x="392" y="473">使用反馈</text>
+  <text class="en" x="392" y="542">Feedback</text>
+</svg>

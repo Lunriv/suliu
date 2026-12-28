@@ -1,4 +1,4 @@
-"""M04 有界关系算子的局部契约。成员位置只在本次输入中有效。"""
+"""有界关系算子的输入输出约定。成员位置只在当前输入内有效。"""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass

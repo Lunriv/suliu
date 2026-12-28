@@ -1,6 +1,7 @@
 """已保存结果保留自身坐标和读取依据。只投影实存端，不执行原计算。"""
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Annotated, Literal
 
 from pydantic import Field, StrictInt, TypeAdapter
@@ -34,7 +35,7 @@ analysis_input = TypeAdapter(AnalysisInput)
 class RetainedObservation:
     item: ResultRequest
     descriptor: DataDescriptor
-    read: storage.ReadResult
+    read: storage.ReadBasis
     handoff: Consumed
     plan: Plan
     prior: Projection
@@ -65,7 +66,7 @@ class PreparedResult:
     def prior(self):
         return self.opened.prior
 
-    @property
+    @cached_property
     def key(self):
         return digest(
             {
@@ -75,6 +76,9 @@ class PreparedResult:
                 "restrictions": [document(c) for c in self.fixed.scope.internal],
             }
         )
+
+    def upper_bound(self, max_members):
+        return len(self.fixed.positions)
 
     def evaluate(self, tx, sources):
         read = self.opened.read(tx, sources.db.settings.max_members)
@@ -96,15 +100,38 @@ class PreparedResult:
 def prepare_result(tx, sources, item, method, predicate):
     if predicate or method.criterion and method.criterion.independent_by:
         raise CalculationError("incompatible_input")
-    plan = Plan(
-        outputs=tuple(Output(key=k, path=p) for k, p in method.fields().items())
-    )
+    pending = project_result(tx, sources, item, method.fields())
+    method.check(pending.descriptor)
+    return pending
+
+
+def project_result(tx, sources, item, fields, *, identified=None):
+    plan = Plan(outputs=tuple(Output(key=k, path=p) for k, p in fields.items()))
     request = Binding(source=InputRef(role=item.role), target=item.target)
     need = Demand(plan.projections, (), (), Controls())
     ctx = sources.ctx
-    opened = materializations.prepare_result(
-        tx, sources.db, ctx, None, request, need, ctx.identity.response_recipient, ()
-    )
+    if identified:
+        opened = materializations.opened(
+            tx,
+            sources.db,
+            ctx,
+            identified,
+            request,
+            need,
+            ctx.identity.response_recipient,
+            (),
+        )
+    else:
+        opened = materializations.prepare_result(
+            tx,
+            sources.db,
+            ctx,
+            None,
+            request,
+            need,
+            ctx.identity.response_recipient,
+            (),
+        )
     permitted = opened.prior.decision
     if not permitted.permissions.describe.issuperset(opened.layout.fields):
         raise Denied(opened.prior.use, "description_required", permitted.grant_id)
@@ -115,5 +142,4 @@ def prepare_result(tx, sources, item, method, predicate):
             "key": projected_key(model, plan.outputs),
         }
     )
-    method.check(projected)
     return PreparedResult(item, opened, projected, plan)

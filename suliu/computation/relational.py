@@ -1,4 +1,4 @@
-"""M04 只对已获准且有界的输入求值。输入角色、物理位置和披露由调用方确定。"""
+"""对已获准且有界的输入执行关系运算。调用方负责角色绑定、物理定位和披露。"""
 
 from collections.abc import Hashable, Mapping, Sequence
 from decimal import Context, Decimal, localcontext

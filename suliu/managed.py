@@ -1,4 +1,4 @@
-"""U03 固定受管输入。目标授权决定受托身份，组成决定需要哪些来源依据。"""
+"""固定受管输入。按目标许可确定受托身份，再按版本组成核对各来源的授权。"""
 
 from dataclasses import replace
 from typing import NamedTuple
@@ -343,8 +343,8 @@ def expand_values(tx, fixed, projection, *, budget=None):
     )
 
 
-def describe(tx, ctx, target, limit):
-    selection = identify(tx, ctx, target)
+def describe(tx, ctx, target, limit, *, identified=None):
+    selection = identified or identify(tx, ctx, target)
     _model, groups, _, parents = selection
     use = Use(
         "discover",

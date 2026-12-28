@@ -1,4 +1,4 @@
-"""U03 发现、即时求值与 U06 同步交接。HTTP 适配只在事务结束后发送。"""
+"""协调能力发现、即时求值和交付。HTTP 响应在事务结束后发送。"""
 
 from dataclasses import dataclass, replace
 from uuid import UUID, uuid4
@@ -48,8 +48,6 @@ def _target(ref):
 def root_operations(db: Database, ctx: RequestContext):
     with db.transaction() as tx:
         actions, targets = discovery_actions(tx, ctx)
-        if "analyze" not in actions:
-            actions.discard("explore")
         available = releases.active_targets(tx, ctx, targets)
         if available:
             actions.add("query")
@@ -188,7 +186,15 @@ def processing_options(tx, ctx, model, kind, revision, p, operation, *, actions=
     operands = calculation_input(p)
     ops["filters"] = operands["filters"]
     options = ProcessingOptions(ops, operands, {})
-    if operation not in (None, "analyze", "explore", "search", "evaluate", "call"):
+    if operation not in (
+        None,
+        "analyze",
+        "explore",
+        "profile",
+        "search",
+        "evaluate",
+        "call",
+    ):
         return options
     if not (p.project or p.expression or p.masks or p.count):
         return options
@@ -206,7 +212,12 @@ def processing_options(tx, ctx, model, kind, revision, p, operation, *, actions=
             "queryKind": "calculation",
             "queryMode": "inline",
         }
-    if not ops["project"] or not requested & {"analyze", "explore", "search"}:
+    if not ops["project"] or not requested & {
+        "analyze",
+        "explore",
+        "profile",
+        "search",
+    }:
         return options
     projected = {path: model.field(path).value for path in ops["project"]}
     if "analyze" in requested and (
@@ -217,17 +228,26 @@ def processing_options(tx, ctx, model, kind, revision, p, operation, *, actions=
             "parameters": parameters,
             "maxFilters": int(bool(p.filters) and kind != "result"),
         }
-    if kind == "result":
-        return options
-    if "explore" in requested and "analyze" in actions:
+    if requested & {"explore", "profile"}:
         # 显式路径还允许测量文本和数组的长度。未列路径时执行端跳过这两类。
-        eligible = features(model, p.project, tuple(projected))
-        if eligible:
-            offers["explore"] = {
-                "paths": [f.path for f in eligible],
-                "explicitPaths": [f.path for f in eligible if f.kind == "length"],
+        available = features(
+            model, p.project & p.describe & p.disclose, tuple(projected), profile=True
+        )
+        for action in requested & {"explore", "profile"}:
+            if action == "explore" and kind == "result":
+                continue
+            fields = [
+                f for f in available if action == "profile" or f.kind != "presence"
+            ]
+            if not fields:
+                continue
+            offers[action] = {
+                "paths": [f.path for f in fields],
+                "explicitPaths": [f.path for f in fields if f.kind == "length"],
                 "budgetUnits": ["observations", "evaluations"],
             }
+    if kind == "result":
+        return options
     if "search" in requested:
         text = [path for path, v in projected.items() if v.type == "text"]
         spaces = _spaces(tx, ctx, revision, projected)
@@ -385,7 +405,7 @@ def _identity(tx, ctx, prepared, mapping, scope, valid_at, missing):
 def admit_combination(
     db: Database, ctx: RequestContext, combination: Combination, valid_at
 ) -> Admission:
-    """U03 只固定两端、逐域核权及检查证据。未启用的关联不取值、不生成交接。"""
+    """核对两端的输入、各域许可和证据。未启用的关联不读取数据，也不生成交付。"""
     left, right = combination.inputs
     recipient = ctx.identity.response_recipient
     with authorized_transaction(db, ctx) as tx:

@@ -1,4 +1,4 @@
-"""M07 定义长期服务承诺。目标与端口固定到版，内容和提供资格留给发布。"""
+"""管理资产、产品和服务契约。定义固定目标与端口，发布时再决定供应内容。"""
 
 from typing import Annotated, Literal, Self
 from uuid import UUID

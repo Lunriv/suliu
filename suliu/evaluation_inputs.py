@@ -1,4 +1,4 @@
-"""M03 与 M04 的交接。只解析当前所需端，按实际字段与角色打开一次。"""
+"""按角色和实际依赖字段打开计算输入。一次求值中只打开需要的端口。"""
 
 from dataclasses import dataclass, replace
 

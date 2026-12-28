@@ -1,4 +1,4 @@
-"""M04 具名计算。只解释局部名字和引用，不解析数据实例或执行位置。"""
+"""解析具名计算的局部名称和引用。数据实例与执行位置在绑定时确定。"""
 
 from graphlib import CycleError, TopologicalSorter
 from typing import Literal, Self
@@ -147,7 +147,7 @@ class Projection(Selection[Assignment, Expression]):
 
     @classmethod
     def from_plan(cls, key: str, plan: Plan) -> Self:
-        """只在简单计划参与组合时展开。P1 直接求值无需构造节点。"""
+        """只在简单计划参与组合时展开。直接求值无需构造节点。"""
         predicate = None
         if p := plan.predicate:
             args = (p.path,) if p.value is None else (p.path, Constant(literal=p.value))

@@ -124,7 +124,7 @@ def _bounds(spec, lo, hi, *, ordered):
 
 def exact(value) -> Fraction:
     number = Decimal(value)
-    # 保持与 M04 加法能力同量级，避免极长指数或比例分母失控。
+    # 与计算引擎的加法使用相同量级的上限，限制极长指数和比例分母。
     if (
         number.adjusted() >= MAX_ADDITION_PRECISION
         or number.as_tuple().exponent < -MAX_ADDITION_PRECISION
@@ -211,7 +211,7 @@ def _distribution(values):
     }
 
 
-def _mean(values):
+def mean_summary(values):
     mean = sum(values) / len(values)
     return {
         "mean": number(mean),
@@ -228,7 +228,7 @@ def _describe(sample, measure, method):
     if isinstance(measure, DecimalType) and measure.additive:
         stats["sum"] = sum(values)
     result = {key: number(value) for key, value in stats.items()}
-    result.update(_mean(values), quantiles="linear_n_minus_one")
+    result.update(mean_summary(values), quantiles="linear_n_minus_one")
     if method.method == "anomaly":
         margin = (stats["q3"] - stats["q1"]) * Fraction(3, 2)
         lo, hi = stats["q1"] - margin, stats["q3"] + margin
@@ -253,7 +253,7 @@ def _trend(sample, fields, limitations):
         else:
             groups[when].append(value)
     points = [
-        {"time": _public(t), "count": len(group), **_mean(group)}
+        {"time": _public(t), "count": len(group), **mean_summary(group)}
         for t, group in sorted(groups.items())
     ]
     result = {"series": points, "unknownOrder": unknown}

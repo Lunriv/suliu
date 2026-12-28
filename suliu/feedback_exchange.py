@@ -1,4 +1,4 @@
-"""U06 连续交换。位置是本代基准以来的正式选择次序，端口分别确认。"""
+"""按订阅代次跟踪正式供应。位置从本代基准起算，各端口分别确认。"""
 
 from dataclasses import asdict, dataclass
 from uuid import UUID
