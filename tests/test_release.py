@@ -48,9 +48,26 @@ def test_source_for_github_is_reproducible_and_excludes_local_state(tmp_path):
         for name in ("README.md", "README.en.md"):
             readme = bundle.read(name).decode("utf-8")
             assert set(re.findall(r"docs/assets/([\w-]+\.svg)", readme)) == images
+        diagrams = {}
         for image in images:
             svg = ElementTree.fromstring(bundle.read(f"docs/assets/{image}"))
             assert svg.tag == "{http://www.w3.org/2000/svg}svg"
+            if image.startswith("data-flow"):
+                diagrams[image] = {
+                    step.attrib["id"]: "".join(step.itertext()).strip()
+                    for step in svg.findall(".//*[@id='steps']/*")
+                }
+        steps = diagrams["data-flow.svg"]
+        assert steps == diagrams["data-flow-portrait.svg"]
+        assert {
+            "content",
+            "adopt",
+            "manifest",
+            "supply",
+            "record",
+            "feedback",
+            "revise",
+        } <= steps.keys()
         assert "release.json" not in bundle.namelist()
         assert not any(
             path.startswith(

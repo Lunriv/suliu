@@ -1,29 +1,22 @@
-![Suliu · 溯流](docs/assets/suliu.svg)
+# <img src="docs/assets/suliu.svg" width="30" height="30" alt=""> Suliu
 
-<p align="center">
-  <a href="README.md">简体中文</a> ·
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="#connect-a-client">Clients</a> ·
-  <a href="#run-the-server">Deployment</a> ·
-  <a href="docs/architecture.md">Source map</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
-</p>
+Suliu is an open-source data platform for versioned datasets, field-level lineage and controlled delivery. With a delivery ID, authorized readers can trace the input versions, the fields that affected the result and the data the service actually sent.
 
-**Suliu is an open-source data platform for applications and AI agents.** It versions data from files, databases and programs. Given a delivery ID, an authorized reader can trace the result back to the input versions, the fields that affected the calculation and the fields the service actually sent.
-
-A correction today shouldn't change how you explain yesterday's report. Suliu records the inputs and dependencies at delivery time. A dataset can adopt a correction while a published service keeps serving the previous version until its maintainer switches releases.
+[简体中文](README.md) · [Quickstart](#quickstart) · [Deployment](#run-the-server) · [Clients](#connect-a-client) · [Source map](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
 ## How data moves
 
+Direct queries can read a source slice, the version a dataset currently uses or a specific version. A published service reads from its selected release manifest. Adopting a new dataset version does not switch the release.
+
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/assets/data-flow-portrait.svg">
-  <img src="docs/assets/data-flow.svg" width="100%" alt="Direct queries and published releases select versioned inputs independently. Computed results and feedback can lead to revisions after review.">
+  <source media="(max-width: 760px)" srcset="docs/assets/data-flow-portrait.svg">
+  <img src="docs/assets/data-flow.svg" width="100%" alt="Validated source slices can be queried directly or composed into datasets. Direct queries and releases share input resolution, authorization, evaluation, disclosure checks and delivery records. Retained results can be reused. Reviewed findings and feedback can inform revisions.">
 </picture>
 
-- **Ingest.** Inspect PostgreSQL or SQLite schemas and CSV headers before mapping fields. The connector keeps source credentials local. [Ingestion and incremental sync](docs/ingress.md)
+- **Ingest.** Map source fields to a model, then validate each batch against that model. A receipt records what arrived and how much of the expected data it covers. [Ingestion and incremental sync](docs/ingress.md) · [Versions and releases](docs/contracts.md#受管数据与正式供应)
 - **Compute.** Filters and join keys can affect a result even if they never appear in the output. Preview which outputs a change affects before recomputing them. [Computation](docs/computation.md) · [Maintenance](docs/operations.md#变化维护预览与历史补算)
 - **Deliver.** Access depends on the caller, purpose and recipient. Trace a delivery internally or export supported field dependencies as [OpenLineage events](docs/contracts.md#单向导出-openlineage).
-- **Review.** Sending a response, receiving it, using it and demonstrating an effect each require separate evidence. Compare profiles across versions to identify changes worth investigating. [Feedback](docs/operations.md#交付反馈与更正) · [Profiling](docs/intelligence.md#从变化生成待核问题)
+- **Review.** Receipt, use and impact each require separate evidence. Findings and feedback can prompt a correction. Adoption still requires checks against the base version, current permissions and quality criteria. [Feedback](docs/operations.md#交付反馈与更正) · [Profiling](docs/intelligence.md#从变化生成待核问题)
 
 ## Quickstart
 

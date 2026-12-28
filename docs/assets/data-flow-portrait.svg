@@ -1,64 +1,175 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="480" height="568" viewBox="0 0 480 568" role="img" aria-labelledby="title">
-  <title id="title">数据流转与反馈 · Data flow and feedback</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="668" height="1392" viewBox="0 0 668 1392" role="img" aria-labelledby="title desc">
+  <title id="title">溯流 · 数据流转与反馈 / Suliu data flow and feedback</title>
+  <desc id="desc">来源切面可直接读取，也可参与数据集组版。版本采用和发布选择独立。直接查询与正式供应共用读取授权、计算、披露复核和交付追溯。留存结果可作为新输入。分析发现和外部反馈需先核实，修订须重新接入。Direct and published reads share access checks and delivery records. Retained results can be reused. Corrections return through intake after review.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="4.5" markerHeight="4.5" orient="auto">
-      <path fill="#1d6b66" d="M1 1 11 6 1 11Z"/>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#536273"/>
     </marker>
-    <marker id="revise" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="4.5" markerHeight="4.5" orient="auto">
-      <path fill="#b84022" d="M1 1 11 6 1 11Z"/>
+    <marker id="return" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#466982"/>
     </marker>
     <style>
-      text { font:600 21px "Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; text-anchor:middle; fill:#143f41; }
-      .en { font:16px "Segoe UI","Helvetica Neue",Arial,sans-serif; fill:#456566; }
-      .wire { fill:none; stroke:#1d6b66; stroke-width:2.6; marker-end:url(#arrow); }
-      .feedback { fill:none; stroke:#b84022; stroke-width:2.6; stroke-dasharray:6 5; marker-end:url(#revise); }
-      .step { fill:#e0eee6; stroke:#27645f; stroke-width:1.4; }
+      text { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; text-anchor: middle; fill: #1f2b36; }
+      .node { font-size: 24px; font-weight: 600; }
+      .sub { font-size: 19px; font-weight: 400; fill: #516173; }
+      .node rect { fill: #fff; stroke: #acb9c6; stroke-width: 1.8; }
+      .key rect { fill: #edf2f6; stroke: #8093a5; }
+      .flow, .back { fill: none; stroke-width: 2.6; stroke-linejoin: round; stroke: #536273; marker-end: url(#arrow); }
+      .back { stroke: #466982; stroke-dasharray: 8 6; marker-end: url(#return); }
+      .note { font-size: 21px; fill: #475b70; }
+      
     </style>
   </defs>
-  <rect x="1" y="1" width="478" height="566" fill="#faf9f3" rx="12" stroke="#d8dfd4"/>
-  <g class="wire">
-    <path d="M143 79v34"/>
-    <path d="M143 184v17q0 10-10 10H84q-10 0-10 10v18"/>
-    <path d="M143 184v17q0 10 10 10h55q10 0 10 10v18"/>
-    <path d="M74 316v19q0 10 10 10h49q10 0 10 10v17"/>
-    <path d="M218 316v19q0 10-10 10h-55q-10 0-10 10"/>
-    <path d="M143 438v43"/>
-    <path d="M235 143h63q14 0 14-14V71q0-14 14-14h28"/>
-    <path d="M392 109v127"/>
+  <rect x="1" y="1" width="666" height="1390" rx="9" fill="#fafbfc" stroke="#d9e0e6" stroke-width="1.5"/>
+  <g id="ingestion">
+    <path class="flow" d="M214 70H243"/>
+    <path class="flow" d="M422 70H451"/>
+    <path class="flow" d="M542 111V172"/>
+    <path class="flow" d="M454 216H425"/>
   </g>
-  <g class="feedback">
-    <path d="M235 509h127"/>
-    <path d="M392 439V320"/>
-    <path d="M343 276h-26q-14 0-14-14v-83q0-14-14-14h-53"/>
+  <g id="selection">
+    <path class="flow" d="M542 143H126V312"/>
+    <path d="M246 216H126" fill="none" stroke="#536273" stroke-width="2.6"/>
+    <circle cx="542" cy="143" r="4.4" fill="#536273"/>
+    <circle cx="126" cy="216" r="4.4" fill="#536273"/>
+    <path class="flow" d="M334 257V286H542V312"/>
+    <path class="flow" d="M246 356H217"/>
+    <path class="flow" d="M454 356H425"/>
+    <path class="flow" d="M334 397V450"/>
+    <path class="flow" d="M422 494H451"/>
+    <path class="flow" d="M126 397V594"/>
+    <path class="flow" d="M542 535V565H168V594"/>
   </g>
-  <g stroke="#143f41" stroke-width="2.2" fill="#b3d9ce">
-    <path d="M125 32v15c0 9 36 9 36 0V32Z"/>
-    <ellipse cx="143" cy="32" rx="18" ry="7" fill="#faf9f3"/>
-    <path d="M125 39c0 9 36 9 36 0" fill="none"/>
+  <g id="execution">
+    <path class="flow" d="M214 638H243"/>
+    <path class="flow" d="M422 638H451"/>
+    <path class="flow" d="M542 679V710H334V746"/>
+    <path class="flow" d="M334 710H168V746"/>
+    <circle cx="334" cy="710" r="4.4" fill="#536273"/>
+    <path class="flow" d="M422 790H451"/>
+    <path class="flow" d="M542 831V884"/>
+    <path class="flow" d="M454 928H425"/>
   </g>
-  <text x="143" y="76">来源 · Sources</text>
-  <rect class="step" x="54" y="120" width="178" height="64" rx="9"/>
-  <text x="143" y="147">数据版本</text>
-  <text class="en" x="143" y="170">Versions</text>
-  <rect class="step" x="14" y="245" width="120" height="66" rx="9"/>
-  <text x="74" y="273">直接查询</text>
-  <text class="en" x="74" y="296">Direct query</text>
-  <rect class="step" x="154" y="245" width="128" height="66" rx="9"/>
-  <text x="218" y="273">正式供应</text>
-  <text class="en" x="218" y="296">Release</text>
-  <rect class="step" x="54" y="378" width="178" height="60" rx="9"/>
-  <text x="143" y="403">受控交付</text>
-  <text class="en" x="143" y="426">Delivery</text>
-  <text x="143" y="512">应用与 AI</text>
-  <text class="en" x="143" y="536">Clients</text>
-  <path stroke="#143f41" stroke-linecap="round" stroke-width="2.4" fill="#b3d9ce"
-        d="M371 55h42m-39 0V44h7v11m8 0V37h7v18m8 0V27h7v28"/>
-  <text x="392" y="80">计算与分析</text>
-  <text class="en" x="392" y="102">Compute &amp; analyze</text>
-  <text x="392" y="273">复核修订</text>
-  <text class="en" x="392" y="295">Review</text>
-  <circle cx="392" cy="505" r="15" fill="#c24e2d"/>
-  <path d="m385 504 5 5 9-10" stroke="#fff" stroke-width="3" fill="none"/>
-  <text x="392" y="473">使用反馈</text>
-  <text class="en" x="392" y="542">Feedback</text>
+  <g id="analysis">
+    <path class="flow" d="M126 831V884"/>
+    <path class="flow" d="M126 969V1022"/>
+    <path class="back" d="M91 749V682"/>
+  </g>
+  <g id="feedback">
+    <path class="back" d="M630 790H650V1066H633"/>
+    <path class="flow" d="M542 969V997H334V1022"/>
+    <path class="back" d="M454 1066H425"/>
+    <path class="back" d="M372 1107V1137H542V1164"/>
+    <path class="back" d="M454 1208H425"/>
+    <path class="back" d="M246 1208H217"/>
+    <path class="back" d="M126 1107V1137H294V1164"/>
+    <path class="back" d="M38 1208H17V70H35"/>
+  </g>
+  <g id="steps">
+    <g id="source" class="node" transform="translate(126 70)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">来源接入<tspan x="0" dy="28" class="sub">Source intake</tspan></text>
+    </g>
+    <g id="validate" class="node" transform="translate(334 70)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">批次校验<tspan x="0" dy="28" class="sub">Validate batch</tspan></text>
+    </g>
+    <g id="slice" class="node key" transform="translate(542 70)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">来源切面<tspan x="0" dy="28" class="sub">Source slice</tspan></text>
+    </g>
+    <g id="compose" class="node" transform="translate(542 216)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">组合来源<tspan x="0" dy="28" class="sub">Compose inputs</tspan></text>
+    </g>
+    <g id="content" class="node key" transform="translate(334 216)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">内容版本<tspan x="0" dy="28" class="sub">Content version</tspan></text>
+    </g>
+    <g id="direct" class="node" transform="translate(126 356)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">直接查询<tspan x="0" dy="28" class="sub">Direct query</tspan></text>
+    </g>
+    <g id="supply" class="node" transform="translate(542 494)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">供应选择<tspan x="0" dy="28" class="sub">Select release</tspan></text>
+    </g>
+    <g id="manifest" class="node key" transform="translate(334 494)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">发布清单<tspan x="0" dy="28" class="sub">Release manifest</tspan></text>
+    </g>
+    <g id="adopt" class="node" transform="translate(334 356)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">版本采用<tspan x="0" dy="28" class="sub">Adopt version</tspan></text>
+    </g>
+    <g id="quality" class="node" transform="translate(542 356)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">质量判定<tspan x="0" dy="28" class="sub">Quality review</tspan></text>
+    </g>
+    <g id="bind" class="node key" transform="translate(126 638)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">固定输入<tspan x="0" dy="28" class="sub">Resolve inputs</tspan></text>
+    </g>
+    <g id="access" class="node" transform="translate(334 638)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">读取授权<tspan x="0" dy="28" class="sub">Read access</tspan></text>
+    </g>
+    <g id="compute" class="node" transform="translate(542 638)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">计算执行<tspan x="0" dy="28" class="sub">Evaluate</tspan></text>
+    </g>
+    <g id="disclose" class="node" transform="translate(334 790)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">披露复核<tspan x="0" dy="28" class="sub">Disclosure check</tspan></text>
+    </g>
+    <g id="send" class="node" transform="translate(542 790)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">对外交付<tspan x="0" dy="28" class="sub">Send response</tspan></text>
+    </g>
+    <g id="review" class="node" transform="translate(126 1066)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">复核发现<tspan x="0" dy="28" class="sub">Review findings</tspan></text>
+    </g>
+    <g id="analysis" class="node" transform="translate(126 928)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">统计分析<tspan x="0" dy="28" class="sub">Analyze</tspan></text>
+    </g>
+    <g id="retain" class="node key" transform="translate(126 790)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">结果物化<tspan x="0" dy="28" class="sub">Materialize</tspan></text>
+    </g>
+    <g id="lineage" class="node" transform="translate(334 928)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">字段血缘<tspan x="0" dy="28" class="sub">Field lineage</tspan></text>
+    </g>
+    <g id="record" class="node key" transform="translate(542 928)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">交付记录<tspan x="0" dy="28" class="sub">Delivery record</tspan></text>
+    </g>
+    <g id="revise" class="node" transform="translate(126 1208)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">提交修订<tspan x="0" dy="28" class="sub">Submit revision</tspan></text>
+    </g>
+    <g id="correct" class="node" transform="translate(334 1208)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">修订决策<tspan x="0" dy="28" class="sub">Review changes</tspan></text>
+    </g>
+    <g id="evidence" class="node" transform="translate(542 1208)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">核验证据<tspan x="0" dy="28" class="sub">Verify evidence</tspan></text>
+    </g>
+    <g id="match" class="node" transform="translate(334 1066)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">关联交付<tspan x="0" dy="28" class="sub">Match delivery</tspan></text>
+    </g>
+    <g id="feedback" class="node" transform="translate(542 1066)">
+      <rect x="-88" y="-41" width="176" height="82" rx="6"/>
+      <text y="-3">外部反馈<tspan x="0" dy="28" class="sub">Client feedback</tspan></text>
+    </g>
+  </g>
+  <path d="M38 1280H630" stroke="#d9e0e6" stroke-width="1.5"/>
+  <path class="flow" d="M65 1334H125"/>
+  <text class="note" x="226" y="1341">数据流 · Data</text>
+  <path class="back" d="M339 1334H395"/>
+  <text class="note" x="521" y="1328">复用与反馈<tspan x="521" dy="27">Reuse &amp; feedback</tspan></text>
 </svg>

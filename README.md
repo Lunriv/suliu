@@ -1,30 +1,22 @@
-![溯流 · Suliu](docs/assets/suliu.svg)
+# <img src="docs/assets/suliu.svg" width="30" height="30" alt=""> 溯流 Suliu
 
-<p align="center">
-  <a href="README.en.md">English</a> ·
-  <a href="docs/setup.md">部署</a> ·
-  <a href="docs/ingress.md">数据接入</a> ·
-  <a href="docs/connections.md">Python 与 HTTP</a> ·
-  <a href="docs/connections.md#接入-mcp-客户端">MCP</a> ·
-  <a href="docs/workbench.md">工作台</a> ·
-  <a href="CHANGELOG.md">更新日志</a>
-</p>
+溯流是一个支持数据版本管理、字段级血缘和受控交付的开源数据中台。凭交付编号，可以在授权范围内查明当时使用的数据版本、影响结果的字段和实际发出的内容。
 
-**溯流（Suliu）是一个为应用和 AI 提供可追溯数据的开源数据中台。** 它把文件、数据库和程序提交的数据按版本管理。给定一次交付的编号，有权限的人可以查到它用了哪版数据、哪些字段影响了结果，以及平台实际发出了哪些字段。
-
-假设今天修正了一个字段，昨天的报表还能解释吗？溯流保留当次交付的输入、计算依赖和披露范围。即使数据集已经采用新版本，面向下游的服务也可以继续供应上一版，直到维护者明确切换。
+[English](README.en.md) · [快速开始](#快速开始) · [部署](docs/setup.md) · [客户端接入](docs/connections.md) · [工作台](docs/workbench.md) · [更新日志](CHANGELOG.md)
 
 ## 数据如何流转
 
+直接查询可以读取来源切面、数据集当前采用的版本或指定版本。正式供应按选定的发布清单读取。数据集采用新版不会自动切换下游供应。
+
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/assets/data-flow-portrait.svg">
-  <img src="docs/assets/data-flow.svg" width="100%" alt="来源数据按版本接入。直接查询和正式供应分别选择输入，经过授权后交付给应用。计算结果和外部反馈经复核后可用于修订。">
+  <source media="(max-width: 760px)" srcset="docs/assets/data-flow-portrait.svg">
+  <img src="docs/assets/data-flow.svg" width="100%" alt="接收校验得到来源切面，可直接查询或组成数据集。直接查询与正式供应都要固定输入、核验授权、执行计算、复核披露并记录实发和血缘。物化结果可复用，分析发现与外部反馈经复核后可发起修订。">
 </picture>
 
-- **接入**　可以先查看 PostgreSQL、SQLite 的表结构或 CSV 表头，再确认字段对应关系。连接信息留在来源侧。[接入与增量同步](docs/ingress.md)
+- **接入**　先确认来源与模型的字段映射，再按绑定的模型校验批次。接收回执只记录实收和覆盖情况。[接入与增量同步](docs/ingress.md) · [版本与发布](docs/contracts.md#受管数据与正式供应)
 - **计算**　筛选和关联用到的字段也会影响结果。来源修订后，可以先看哪些输出受影响，再决定复用或补算。[计算依赖](docs/computation.md) · [维护预览](docs/operations.md#变化维护预览与历史补算)
 - **交付**　调用方按身份、用途和接收范围取得数据。可以从交付编号反查来源，或在授权范围内导出 [OpenLineage 事件](docs/contracts.md#单向导出-openlineage)。
-- **反馈**　发送完成、对方签收、实际使用和产生效果分别取证。也可以比较两版数据的分布和缺失率，从变化中挑选值得验证的问题。[反馈与更正](docs/operations.md#交付反馈与更正) · [画像与探索](docs/intelligence.md#从变化生成待核问题)
+- **反馈**　签收、使用和效果分别取证。分析发现和外部反馈可以触发修订，采用更正时仍需核对基版、权限与质量要求。[反馈与更正](docs/operations.md#交付反馈与更正) · [画像与探索](docs/intelligence.md#从变化生成待核问题)
 
 ## 快速开始
 
