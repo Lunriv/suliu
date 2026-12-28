@@ -1,0 +1,38 @@
+name: 溯流基础检查
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: 安装锁定的开发依赖
+        run: |
+          uv sync --locked --extra files
+          npm --prefix workbench ci --ignore-scripts
+      - name: 检查类型并构建工作台
+        run: npm --prefix workbench run build
+      - name: 验证模型、计算、接口与打包
+        run: |
+          uv run --no-sync python -m pytest -q -rs \
+            tests/test_api.py tests/test_model.py tests/test_computation.py tests/test_release.py \
+            tests/test_mcp.py::test_stdio_handshake_and_stateless_requests \
+            tests/test_mcp.py::test_nested_and_hidden_routes_preserve_catalog_and_query \
+            tests/test_mcp.py::test_declared_names_and_variants_survive_openapi_component_rename \
+            tests/test_ingress.py::test_file_and_cursor_ingress_do_not_import_server_or_postgres \
+            tests/test_ingress.py::test_long_csv_field_matches_jsonl_and_restores_parser_limit \
+            tests/test_ingress.py::test_not_mounted_submission_stops_before_opening_source
+          uv run --no-sync python release.py suliu-mcp.pyz --mcp
