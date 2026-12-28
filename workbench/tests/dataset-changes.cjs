@@ -1,0 +1,34 @@
+const assert = require("node:assert/strict");
+const session = require("./session.cjs");
+
+session(async ({ dataset, current, prior, page, text, click, sent, fill, layouts, receipts, connect }) => {
+  await click("追溯与治理");
+  await click("变化核查");
+  await fill("数据集引用", dataset);
+  await fill("数据集分区（按需）", "x");
+  const path = "datasets/" + dataset + "/changes";
+  const latest = await sent("核查变化", path);
+  assert.equal(latest.memberDelta, 1);
+  await text("质量口径不可直接比较").waitFor();
+  await fill("本次采用选择（可选）", current);
+  assert.equal(await text("质量口径不可直接比较").count(), 0);
+  await fill("对照采用选择（可选）", prior);
+  const both = await sent("核查变化", path);
+  assert.equal(both.current.selection, current);
+  assert.equal(both.previous.selection, prior);
+  assert.ok(both.qualityComparable);
+  await text("质量口径可比").waitFor();
+  assert.equal(await page.getByText(/仍依赖对照版的任务/).count(), 0);
+  const selected = page.getByRole("region", {name:"本次选择"});
+  await selected.getByText(current).waitFor();
+  await selected.getByText("通过", {exact:true}).waitFor();
+  await layouts("changes");
+  const proof = page.waitForResponse((r) => r.url().endsWith("/lineage-queries"));
+  await selected.getByRole("button", {name:"核查采用依据"}).click();
+  receipts.basis = (await (await proof).json()).content;
+  await click("切换身份或范围");
+  await connect("owner", "send");
+  await click("追溯与治理");
+  assert.equal(await page.getByRole("button", {name:"变化核查",exact:true}).count(), 0);
+  assert.equal(await text(current).count(), 0);
+});

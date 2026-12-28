@@ -1,6 +1,9 @@
 import { CopyTrail, ExternalCheck } from "./lifetime";
 import { IdentityEditor, RelationTrail, Relations, type RelationPage } from "./relations";
 import { QualityTrail } from "./quality";
+import { DatasetChanges } from "./changes";
+import type { ProfileLink } from "./profile";
+import { exportLineage, LineageExport } from "./lineage-export";
 import { PathInput } from "./controls";
 import { levels } from "./terms";
 import { ActualSource, CombinationRecords, Productions, type ActualInput, type CombinationUse, type ProductionPage } from "./production";
@@ -179,6 +182,8 @@ function Evidence({ row, api }: { row: Proof; api: Client }) {
         <p>{row.pending === "external_disposition" ? "外部处置未证" : "传输范围待核"}</p>
       )}
       <Raw title="依据与缺口" data={row} />
+      {api.permits(exportLineage) && api.has("trace") && api.has("verify_delivery") &&
+        <LineageExport api={api} deliveryRef={row.deliveryRef} key={row.deliveryRef} />}
     </div>
   );
 }
@@ -193,11 +198,15 @@ function scopePath(path: Path) {
   return [];
 }
 
-function Lookup({ api, initial, tab }: Props & { tab: string }) {
+export function TraceLookup({ api, kind, initial }: Props & { kind: string }) {
+  return <Lookup api={api} tab="血缘追溯" initial={initial} startKind={kind} />;
+}
+
+function Lookup({ api, initial, tab, startKind }: Props & { tab: string; startKind?: string }) {
   const verify = tab === "交付查证",
     trace = tab === "血缘追溯",
     stop = tab === "发起撤回";
-  const [kind, set] = useState(trace ? "delivery" : "submission");
+  const [kind, set] = useState(startKind ?? (trace ? "delivery" : "submission"));
   const [ref, setRef] = useState(verify || trace ? initial : "");
   const history = useTask<Page | RelationPage | ProductionPage>(),
     proof = useTask<Proof>(),
@@ -540,7 +549,7 @@ function ExitInventory({api}:{api:Client}) {
   </div>
 }
 
-export function Govern({ api, initial }: Props) {
+export function Govern({ api, initial, compareProfiles }: Props & ProfileLink) {
   const choices = Object.entries({
     verify_delivery: "交付查证",
     trace: "血缘追溯",
@@ -550,6 +559,7 @@ export function Govern({ api, initial }: Props) {
     .filter(([op]) => api.has(op))
     .map(([, text]) => text);
   if (api.has("trace")) choices.push("质量核查", "关系核查","退出清查","副本处置");
+  if (api.permits("inspect_changes")) choices.push("变化核查");
   if (api.permits(["resolve_identity", "resolveIdentity"])) choices.push("身份认定");
   const [tab, select] = useState(choices[0]);
   return tab ? (
@@ -560,6 +570,7 @@ export function Govern({ api, initial }: Props) {
         : tab === "退出清查" ? <ExitInventory api={api} />
         : tab === "关系核查" ? <RelationTrail api={api} />
         : tab === "质量核查" ? <QualityTrail api={api} />
+        : tab === "变化核查" ? <DatasetChanges api={api} compareProfiles={compareProfiles} />
         : <Lookup key={tab} {...{ api, initial, tab }} />}
     </section>
   ) : (

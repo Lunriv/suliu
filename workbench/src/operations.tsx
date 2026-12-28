@@ -8,30 +8,63 @@ import { ReportTable } from "./records";
 import { type WorkspaceProps, ResultLookup } from "./results";
 import { Count, Empty, Field, Raw, Ref, Tabs, useTask } from "./ui";
 import { Feedback, Notifications, Subscription } from "./feedback";
+import { Recompute, inactive, statuses, type Ticket } from "./replay";
 
-type Ticket = {
-  taskRef: string; action: "evaluate" | "maintain"; runRef: string; runNumber: number;
-  acceptedAt: string; status: string; reason?: string; requestedAt?: string; stopped?: boolean;
-  expiresAt?: string; deadline?: string; remaining?: string[];
-  attempts?: {
-    attemptRef: string; port: string; outcome?: string; claimedAt: string; finishedAt?: string;
-    reserved?: string; actual?: string; unit?: string;
-  }[];
-  outputs?: {
-    port: string; available: boolean; expiresAt: string; resultRef?: string; selectionRef?: string; reused: boolean;
-    unavailableReason?: "expired" | "closed" | "unavailable";
-  }[];
-};
-const unavailable = { expired: "已到期", closed: "已停用", unavailable: "当前不可用" };
-const statuses: Options = {
-  queued: "已排队", running: "运行中", deferred: "已延期", completed: "已完成", cancelled: "已取消", failed: "失败", expired: "已过期",
-};
 const outcomes: Options = { ...statuses, produced: "已生成", reused: "已复用", interrupted: "执行中断" };
 const types = { evaluate: "单次计算", maintain: "持续维护" };
 const objectives = { handoff_us: "交接耗时（微秒）", response_bytes: "响应大小（字节）" };
 const clock = "带时区的时间";
 
-function TaskDetails({ task, select, port }: { task: Ticket; select: (ref: string) => void; port?: string }) {
+type History = {
+  items: {
+    runRef: string; runNumber: number; status: string; registeredAt: string; finishedAt: string | null;
+    portCount: number; confirmed: number; reused: number; attempts: number;
+    usage: { unit: string; reserved: string; actual: string; pending: number }[];
+  }[];
+  nextBefore: number | null;
+};
+
+function RunHistory({ api, task, inspect }: { api: Client; task: Ticket; inspect: (id: string) => void }) {
+  const report = useTask<History>();
+  const action = ["inspect_work", "listWorkRuns"] as const;
+  if (!api.permits(action)) return null;
+  const load = (before?: number) =>
+    report.run(() => api.call(action, { before, limit: 8 }, task.taskRef));
+  const page = report.data;
+  return <div className="entry-main">
+    <div className="row">
+      <button type="button" disabled={report.busy} onClick={() => load()}>
+        {page ? "刷新运行历史" : "查看运行历史"}
+      </button>
+      {page && <small>按整次运行计，已结算用量不含待结算部分。</small>}
+    </div>
+    {report.status}
+    {page?.items.map((item) => <div key={item.runRef} className="input-trail">
+      <div className="row">
+        <strong>第 {item.runNumber} 次运行 · {statuses[item.status]}</strong>
+        {item.runRef === task.runRef ? <Count>正在查看</Count>
+          : api.permits(["inspect_work", "inspectRun"]) &&
+            <button type="button" onClick={() => inspect(item.runRef)}>核查第 {item.runNumber} 次运行</button>}
+      </div>
+      <Ref name="运行引用" value={item.runRef} />
+      <div className="row start">
+        <small>受理 · {item.registeredAt}</small>
+        {item.finishedAt && <small>结束 · {item.finishedAt}</small>}
+      </div>
+      <p>已确认 {item.confirmed} / {item.portCount} 个输出 · 复用 {item.reused} 个 · 执行尝试 {item.attempts} 次</p>
+      {!item.usage.length && <small>没有计量依据。</small>}
+      {item.usage.map((u) => <p key={u.unit}>
+        {units[u.unit] ?? u.unit} · 预留 {u.reserved} · 已结算 {u.actual}
+        {u.pending > 0 && " · 待结算 " + u.pending + " 笔"}
+      </p>)}
+    </div>)}
+    {page?.nextBefore != null && <button type="button" onClick={() => load(page.nextBefore!)}>更早的运行</button>}
+  </div>;
+}
+
+function TaskDetails({ api, verify, task, select, port, inspect }: WorkspaceProps & {
+  task: Ticket; select: (ref: string) => void; port?: string; inspect: (id: string) => void;
+}) {
   return <section className="panel">
     <div className="row">
       <h2>{types[task.action]} <Count>第 {task.runNumber} 次运行</Count></h2>
@@ -39,14 +72,14 @@ function TaskDetails({ task, select, port }: { task: Ticket; select: (ref: strin
     </div>
     <Ref name="任务引用" value={task.taskRef} />
     <Ref name="运行引用" value={task.runRef} />
-    {port && <small>仅查输出端「{port}」。状态与后续操作针对整次运行。</small>}
+    {port && <small>仅查输出端「{port}」。状态、续做与停止针对整次运行。</small>}
     <p>受理 · {task.acceptedAt}{task.deadline && "　期限 · " + task.deadline}</p>
     {task.requestedAt && <p>停止请求 · {task.requestedAt}{task.stopped === true && " · 已停止"}</p>}
     {task.reason && <p className="warning">{reasonText(task.reason)} · {task.reason}</p>}
     {!!task.remaining?.length && <p>尚未完成 · {task.remaining.join("、")}</p>}
     {task.outputs?.map((item) => <div key={item.port} className="notice">
       <div className="row">
-        <strong>{item.port} · {item.available ? "当前可用" : unavailable[item.unavailableReason ?? "unavailable"]}
+        <strong>{item.port} · {item.available ? "当前可用" : inactive[item.unavailableReason ?? "unavailable"]}
           {item.reused && " · 已复用"}</strong>
         {item.available && item.resultRef &&
           <button type="button" onClick={() => select(item.resultRef!)}>核对结果权限 <ArrowRight /></button>}
@@ -54,6 +87,7 @@ function TaskDetails({ task, select, port }: { task: Ticket; select: (ref: strin
       {item.resultRef && <Ref name="结果引用" value={item.resultRef} />}
       {item.selectionRef && <Ref name="采用选择" value={item.selectionRef} />}
       <p>有效期至 · {item.expiresAt}</p>
+      {task.action === "maintain" && <Recompute api={api} verify={verify} runRef={task.runRef} output={item} />}
     </div>)}
     {!!task.attempts?.length && <details>
       <summary>执行尝试与消耗 · {task.attempts.length} 次</summary>
@@ -69,6 +103,7 @@ function TaskDetails({ task, select, port }: { task: Ticket; select: (ref: strin
       </div>)}
     </details>}
     <Raw title="查证详情" data={task} />
+    <RunHistory api={api} task={task} inspect={inspect} />
   </section>;
 }
 
@@ -133,7 +168,12 @@ function Tasks({ api, verify, calculate }: WorkspaceProps & CalculationLink) {
       </div>
     </form>}
     {report.status}
-    {data && <TaskDetails task={data} select={select} port={data.outputs && !data.attempts ? port : undefined} />}
+    {data && <TaskDetails key={data.runRef} api={api} verify={verify} task={data} select={select}
+      port={data.outputs && !data.attempts ? port : undefined} inspect={(ref) => {
+        setLookup("run");
+        setId(ref);
+        request({ action: ["inspect_work", "inspectRun"], path: { id: ref } });
+      }} />}
     {data && !data.outputs && canRefresh && <small>当前是受理回执。选择“查看最近运行”可查{port ? "指定端的输出引用" : "输出引用和实际消耗"}。</small>}
     {result && <ResultLookup key={result} api={api} verify={verify} initial={result}
       rebind={api.has("evaluate") ? (ref) => calculate({ tab: "编辑计算", result: ref }) : undefined}

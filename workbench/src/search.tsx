@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { type Client, type Condition, type Path, coverage, pathName } from "./api";
+import { type Client, type Path, type Spec, coverage, pathName } from "./api";
 import { newInput, newRole } from "./calculation";
 import { TargetEditor, observation } from "./bindings";
 import { Choice, PathInput, Toggle, type Options } from "./controls";
@@ -12,12 +12,13 @@ const comparisons: Options = { eq: "等于", lt: "小于", gt: "大于", le: "�
 export function useObservation(api: Client, title: string, includeResult = false) {
   const [value, setValue] = useState(() => newInput(newRole()));
   const [paths, setPaths] = useState<Path[]>([]);
-  const [filters, setFilters] = useState<Condition[]>([]);
+  const [spec, setSpec] = useState<Spec>();
+  const filters = spec?.operations.find((op) => op.operation === "query")?.fields?.filters ?? [];
   const [filter, setFilter] = useState("");
   const editor = <TargetEditor title={title} api={api} value={value} observationOnly={includeResult ? "include_result" : true}
     onChange={setValue} onDescribe={setPaths}
     onInspect={(spec) => {
-      setFilters(spec?.operations.find((op) => op.operation === "query")?.fields?.filters ?? []);
+      setSpec(spec);
       setFilter("");
     }} />;
   const options: Options = { "": "不附加条件" };
@@ -27,7 +28,7 @@ export function useObservation(api: Client, title: string, includeResult = false
   });
   const condition = filters.length > 0 && <Choice title="获准的筛选条件" value={filter} options={options} onChange={setFilter} />;
   return {
-    editor, paths, condition, filter: filter === "" ? undefined : filters[Number(filter)],
+    editor, paths, spec, condition, filter: filter === "" ? undefined : filters[Number(filter)],
     resolve: () => observation(value), value,
   };
 }

@@ -27,6 +27,13 @@ nav { overflow-y: auto; }
 }
 .studio .entry-list > button { justify-self: start; }
 .studio .entry-list { gap: 9px; }
+.studio .segment-row + .segment-row { border-top: 1px solid var(--line); padding-top: 14px; }
+.studio div.comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  align-items: start;
+  gap: 14px;
+}
 .studio .entry {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -162,6 +169,7 @@ nav { overflow-y: auto; }
 }
 .studio .facts dt, .studio .values dt { font-size: 12px; }
 .studio .facts dd { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.studio .facts.verification { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .studio .values.scalar .literal {
   font: 600 23px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
   font-variant-numeric: tabular-nums;
@@ -220,6 +228,7 @@ nav { overflow-y: auto; }
   .studio .assignment { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 470px) {
+  .studio .facts.verification { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .studio .comparison :is(th,td) { padding: 8px 5px; font-size: 13px; }
   .studio .entry { padding: 10px; gap: 2px; }
   .studio .entry:not(.compact) { grid-template-columns: minmax(0, 1fr); }
