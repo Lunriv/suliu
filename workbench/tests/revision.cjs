@@ -1,0 +1,54 @@
+const assert = require("node:assert/strict");
+const session = require("./session.cjs");
+
+session(async ({ ref, revision, definition, receipts, page, text, field, click, fill, sent, layouts }) => {
+  await click("清洗与转换");
+  await click("调用修订");
+  await fill("计算修订", revision);
+  await click("添加指定输出");
+  await click("添加指定输出");
+  await field("已知输出名称").nth(0).fill("name");
+  await field("已知输出名称").nth(1).fill("flag");
+  const requested = page.waitForRequest((r) => new URL(r.url()).pathname.endsWith("/outputs"));
+  const known = await sent("读取可用输出", "calculations/" + revision + "/outputs");
+  const branches = new URL((await requested).url()).searchParams.getAll("outputs");
+  assert.deepEqual(branches, ["name", "flag"]);
+  assert.equal(known.outputs.length, 2);
+  await fill("来源切面引用", ref);
+  await fill("label · 文本", " raw ");
+  receipts.used = await sent("运行临时查询", "queries");
+  await text("raw").first().waitFor();
+
+  await click("修订与停用");
+  await fill("计算修订", revision);
+  await click("读取定义正文");
+  await click("载入编辑器");
+  const parameter = field("参数名").and(page.locator("input"));
+  await parameter.fill("caption");
+  assert.equal(await field("参数名").and(page.locator("select")).inputValue(), "caption");
+  await text("登记或修订计算定义").click();
+  assert.equal(await field("计算定义引用").inputValue(), definition);
+  assert.equal(await field("预期前版").inputValue(), revision);
+  await fill("预期前版", ref);
+  const conflict = page.waitForResponse((r) => r.url().endsWith("/computations/" + definition + "/revisions"));
+  await click("提交计算修订");
+  assert.equal((await conflict).status(), 409);
+  await page.getByRole("alert").waitFor();
+  assert.equal(await parameter.inputValue(), "caption");
+  await fill("预期前版", revision);
+  receipts.second = await sent("提交计算修订", "computations/" + definition + "/revisions");
+  await text("第 2 版").waitFor();
+
+  await click("修订与停用");
+  await fill("计算修订", revision);
+  await click("读取定义正文");
+  await text("第 1 版").waitFor();
+  await text("停止该修订的新调用").click();
+  await fill("停用依据", "old");
+  await field("确认停止该修订的新调用").check();
+  const stopped = await sent("停止新调用", "computations/" + definition + "/stops");
+  assert(stopped.stopped);
+  await text("第 1 版 · 已停止新调用").waitFor();
+  assert.equal(await text("去调用此版").count(), 0);
+  await layouts("revision");
+});

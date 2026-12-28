@@ -1,0 +1,62 @@
+const assert = require("node:assert/strict");
+const session = require("./session.cjs");
+
+session(async ({ term, validAt, page, receipts, click, text, field, fill, choose, sent, layouts }) => {
+  await click("清洗与转换");
+  const [left, right] = term.inputs;
+  const role = (end) => ({ label: end.role + " · " + end.ordinal });
+  for (const [i, end] of term.inputs.entries()) {
+    if (i) await click("添加角色");
+    await field("输入角色").filter({ visible: true }).fill(end.role);
+    await field("来源切面引用").filter({ visible: true }).fill(end.target.ref);
+    await field("输入数据域").filter({ visible: true }).fill(end.domain);
+  }
+  await choose("步骤类型", "aggregate");
+  await field("单个数值输出").check();
+  await choose("新增步骤类型", "project");
+  await click("新增分支");
+  await choose("步骤输入", role(right));
+  await field("筛选成员").check();
+  await choose("筛选条件", "gt");
+  await choose("操作数 1", "scalar");
+  await choose("常量类型", "number");
+  await fill("常量", "1");
+  await fill("输出键", "out");
+  const [head, tail] = right.projection[0];
+  await fill("字段路径", head);
+  await page.getByTitle("字段路径 · 添加子键", { exact: true }).click();
+  await fill("字段路径 · 第 2 层", tail);
+  await page.getByTitle("移除输出端 1", { exact: true }).click();
+  await fill("输出名称", "result");
+  assert.equal(await field("result").isChecked(), false);
+  await field("result").check();
+  await choose("执行方式", "evaluate");
+  await page.getByText("组合准入", { exact: false }).first().click();
+  await click("添加组合约定");
+  await choose("组合用途", "condition");
+  assert.equal(await field("约定映射修订").count(), 0);
+  await fill("约定有效时点", validAt);
+  await fill("目标粒度", term.targetGrain);
+  await fill("约定范围键", term.scopeKey);
+  await choose("提供方角色", role(left));
+  await choose("使用方角色", role(right));
+  await fill("提供方模型修订", left.revision);
+  await fill("使用方模型修订", right.revision);
+  await click("添加使用方投影");
+  await fill("使用方投影 1", head);
+  await page.getByTitle("使用方投影 1 · 添加子键", { exact: true }).click();
+  await fill("使用方投影 1 · 第 2 层", tail);
+  const request = page.waitForRequest((r) => r.url().endsWith("/evaluations"));
+  receipts.answer = await sent("执行求值", "evaluations");
+  assert.deepEqual((await request).postDataJSON().evaluation.combinations, [{ combination: term, validAt }]);
+  await page.locator(".result-port table").first().waitFor();
+  await layouts("condition");
+
+  await choose("组合用途", "value");
+  const denied = page.waitForResponse((r) => r.url().endsWith("/evaluations"));
+  await click("执行求值");
+  assert([403, 404].includes((await denied).status()));
+  await page.getByRole("alert").waitFor();
+  assert.equal(await page.locator(".result-port").count(), 0);
+  await text("本次输入与字段要求").click();
+});

@@ -1,0 +1,56 @@
+const assert = require("node:assert/strict");
+const session = require("./session.cjs");
+
+session(async ({ ref, confirmation, page, calls, receipts, click, field, text, fill, choose, sent, layouts }) => {
+  await click("检索与分析");
+  await fill("检索对象引用", ref);
+  await fill("文本路径", "body");
+  await fill("检索内容", "分段");
+  receipts.search = await sent("检索并返回", "queries");
+  await text("ab 分段").waitFor();
+  await layouts("search");
+  await fill("检索内容", "cde");
+  assert.equal(await text("ab 分段").count(), 0);
+
+  await click("统计分析");
+  await fill("观察对象引用", ref);
+  await fill("观测字段", "x");
+  await field("按预定阈值判断").check();
+  await fill("阈值", "5.000");
+  await fill("最少有效观测", "2");
+  await field("预留独立复验材料").check();
+  await fill("独立观察单位键", "id");
+  await fill("复验材料引用", confirmation);
+  const initial = receipts.initial = await sent("计算并查看", "analyses");
+  await text("8.50005").first().waitFor();
+  assert.equal(await text("8.50005").count(), 2);
+  await layouts("analysis", page.getByRole("heading", { name: /描述统计/ }));
+  assert.equal(await page.getByRole("button", { name: "采纳发现", exact: true }).count(), 0);
+  await click("判断复核");
+  await fill("主张引用", initial.claimRef);
+  await fill("前次判断引用", initial.assessmentRef);
+  await field("使用预留的复验材料").check();
+  await fill("复核材料引用", confirmation);
+  const checked = receipts.recheck = await sent("复核主张", "claims/" + initial.claimRef + "/assessments");
+  await text("支持 · 已核独立").waitFor();
+  assert(!calls.some(([, path]) => path.includes("/findings")));
+  await click("正式发现");
+  await choose("发现操作", "create");
+  await fill("主张引用", checked.claimRef);
+  await fill("判断引用", checked.assessmentRef);
+  await fill("决定依据", "verified");
+  const issue = await sent("采纳发现", "findings");
+  await choose("发现操作", "read");
+  await fill("发现引用", issue.findingRef);
+  await fill("查阅版号", String(issue.revision));
+  receipts.finding = await sent("查阅发现", "findings/" + issue.findingRef + "/revisions/" + issue.revision);
+  await text("当前有效").waitFor();
+  assert.equal(await text("用于临时计算").count(), 0);
+  await layouts("finding");
+
+  await click("主动探索");
+  await fill("探索对象引用", ref);
+  receipts.explore = await sent("开始探索", "explorations");
+  await page.getByText("缺少预算", { exact: false }).first().waitFor();
+  assert.equal(await page.getByRole("button", { name: "查证交付" }).count(), 0);
+});

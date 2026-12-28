@@ -1,0 +1,34 @@
+const assert = require("node:assert/strict");
+const session = require("./session.cjs");
+
+session(async ({ request, work, page, field, click, fill, text, choose, sent, receipts, layouts }) => {
+  await click("运行与反馈");
+  await click("预算");
+  await choose("预算操作", "find");
+  await fill("原请求排查号", request);
+  const list = await sent("查证用量", "usage");
+  assert.equal(list.items[0].workRef, work);
+  await text("待结算 2 项").waitFor();
+  await fill("结算依据", "empty");
+  const checked = field("已核对预留范围和实耗依据");
+  await checked.check();
+  await click("确认结算");
+  await page.getByRole("alert").filter({ hasText: "至少一项" }).waitFor();
+  await fill("观察条数实耗", "0");
+  assert.equal(await checked.isChecked(), false);
+  await checked.check();
+  const path = "usage/" + work;
+  receipts.partial = await sent("确认结算", path + "/settlements");
+  await text("待结算 1 项").waitFor();
+  assert.equal(await field("观察条数实耗").count(), 0);
+  await layouts("usage");
+  await choose("预算操作", "usage");
+  await fill("计量工作引用", work);
+  assert.deepEqual(await sent("查证用量", path), receipts.partial);
+  await fill("求值次数实耗", "2");
+  await fill("结算依据", "accounted");
+  await checked.check();
+  receipts.final = await sent("确认结算", path + "/settlements");
+  await text("待结算 0 项").waitFor();
+  assert.equal(await page.getByRole("button", { name: "确认结算" }).count(), 0);
+});
