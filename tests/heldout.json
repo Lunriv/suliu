@@ -1,0 +1,124 @@
+{
+  "model": {
+    "grain": "val.139c84",
+    "ordered": false,
+    "fields": {
+      "val.b0c9da": {
+        "value": {
+          "type": "integer",
+          "minimum": "0",
+          "maximum": "9999999999999999999999999"
+        }
+      },
+      "node-4eedfa": {
+        "value": {
+          "type": "decimal",
+          "precision": 32,
+          "scale": 8
+        }
+      },
+      "层/d960e5": {
+        "value": {
+          "type": "object",
+          "fields": {
+            "层/8a34de": {
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "text"
+                },
+                "itemNullable": true
+              }
+            }
+          }
+        }
+      },
+      "σ ed3436": {
+        "value": {
+          "type": "text"
+        }
+      }
+    }
+  },
+  "rows": [
+    {
+      "val.b0c9da": "7369031873098629374330",
+      "node-4eedfa": "7369031873098629374330.00000007",
+      "层/d960e5": {
+        "层/8a34de": [
+          "零 / 03",
+          null,
+          "零 / 03"
+        ]
+      },
+      "σ ed3436": "v"
+    },
+    {
+      "val.b0c9da": "7369031873098629374330",
+      "node-4eedfa": "7369031873098629374330.00000007",
+      "层/d960e5": {
+        "层/8a34de": [
+          "零 / 03",
+          null,
+          "零 / 03"
+        ]
+      },
+      "σ ed3436": "v"
+    }
+  ],
+  "expected": [
+    {
+      "val.b0c9da": "7369031873098629374330",
+      "node-4eedfa": "7369031873098629374330.00000007",
+      "层/d960e5": {
+        "层/8a34de": [
+          "零 / 03",
+          null,
+          "零 / 03"
+        ]
+      },
+      "σ ed3436": "v"
+    },
+    {
+      "val.b0c9da": "7369031873098629374330",
+      "node-4eedfa": "7369031873098629374330.00000007",
+      "层/d960e5": {
+        "层/8a34de": [
+          "零 / 03",
+          null,
+          "零 / 03"
+        ]
+      },
+      "σ ed3436": "v"
+    }
+  ],
+  "paths": [
+    [
+      "val.b0c9da"
+    ],
+    [
+      "node-4eedfa"
+    ],
+    [
+      "层/d960e5",
+      "层/8a34de"
+    ],
+    [
+      "σ ed3436"
+    ]
+  ],
+  "filter": {
+    "path": [
+      "σ ed3436"
+    ],
+    "value": "absent"
+  },
+  "counts": {
+    "accepted": 2,
+    "deliveries": 2,
+    "distinct": 1,
+    "empty": 0,
+    "submissions": 2,
+    "replays": 1
+  }
+}

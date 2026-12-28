@@ -1,0 +1,36 @@
+{
+  "domain": "G-49",
+  "descriptor": {
+    "grain": "row",
+    "ordered": false,
+    "fields": {
+      "arc7": {"value": {"type": "object", "fields": {
+        "q17": {"value": {"type": "decimal", "precision": 23, "scale": 5, "dimension": "duration", "unit": "us", "additive": true}},
+        "j2": {"required": false, "nullable": true, "value": {"type": "text"}}
+      }}},
+      "m63": {"value": {"type": "boolean"}}
+    }
+  },
+  "path": ["arc7", "q17"],
+  "private": ["arc7", "j2"],
+  "qualifier": {"path": ["m63"], "value": true},
+  "batches": [
+    [{"arc7":{"q17":"9007199254740993.12005","j2":null},"m63":false},
+     {"arc7":{"q17":"2.01000"},"m63":true},
+     {"arc7":{"q17":"4.00000","j2":""},"m63":true}],
+    [{"arc7":{"q17":"2.01000","j2":"x"},"m63":true},
+     {"arc7":{"q17":"0.00001"},"m63":false}]
+  ],
+  "replaceValue": "17.00501",
+  "expected": {
+    "direct": ["9007199254740993.12005","2.01000","4.00000"],
+    "v1": ["9007199254740993.12005","2.01000","2.01000"],
+    "v2": ["9007199254740993.12005","2.01000","17.00501"],
+    "quality": {"total":4,"passed":2,"failed":2,"unchecked":0,"unknown":0},
+    "v1ContributorsPerRole": 2,
+    "v2ContributorsPerRole": 3,
+    "deniedSource": 404,
+    "staleSelection": 409,
+    "afterStop": 404
+  }
+}
